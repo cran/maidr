@@ -669,18 +669,40 @@ your Shiny app.</p>
 <span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a></span>
 <span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="co"># Also good: Responsive height</span></span>
 <span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="fu">maidr_output</span>(<span class="st">&quot;plot2&quot;</span>, <span class="at">height =</span> <span class="st">&quot;auto&quot;</span>)</span></code></pre></div>
+<p><code>maidr_output()</code>’s <code>width</code> and
+<code>height</code> size the output on the page. The chart in it is
+drawn at the size <code>render_maidr()</code> gives it, in inches:
+<code>fig_width</code> and <code>fig_height</code>, 7 x 5 unless you set
+them. A chart wider than its output shrinks to fit, keeping its shape;
+nothing sizes it to the output for you. The data a reader hears is the
+same at every size; <code>?show</code> says what the size does
+change.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>output<span class="sc">$</span>wide_plot <span class="ot">&lt;-</span> <span class="fu">render_maidr</span>(</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  <span class="fu">ggplot</span>(mtcars, <span class="fu">aes</span>(<span class="at">x =</span> wt, <span class="at">y =</span> mpg)) <span class="sc">+</span> <span class="fu">geom_point</span>(),</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>  <span class="at">fig_width =</span> <span class="dv">10</span>,</span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="at">fig_height =</span> <span class="dv">4</span></span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>)</span></code></pre></div>
+<p>A chart can also start with another hover mode than following the
+pointer, for a page where the pointer passes over it on the way to other
+inputs: <code>hover_mode = &quot;click&quot;</code> moves the reader only where
+they click, and <code>&quot;off&quot;</code> leaves the pointer out of it. Readers
+can change it in the settings.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>output<span class="sc">$</span>quiet_plot <span class="ot">&lt;-</span> <span class="fu">render_maidr</span>(</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  <span class="fu">ggplot</span>(mtcars, <span class="fu">aes</span>(<span class="at">x =</span> wt, <span class="at">y =</span> mpg)) <span class="sc">+</span> <span class="fu">geom_point</span>(),</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>  <span class="at">hover_mode =</span> <span class="st">&quot;click&quot;</span></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>)</span></code></pre></div>
 </div>
 <div id="add-descriptive-context" class="section level3">
 <h3>2. Add Descriptive Context</h3>
-<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">fluidRow</span>(</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  <span class="fu">box</span>(</span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Sales Trend Analysis&quot;</span>,</span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>    <span class="at">status =</span> <span class="st">&quot;primary&quot;</span>,</span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>    <span class="fu">maidr_output</span>(<span class="st">&quot;sales_plot&quot;</span>),</span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>    <span class="fu">hr</span>(),</span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>    <span class="fu">p</span>(<span class="st">&quot;This plot shows monthly sales trends. Use arrow keys to navigate through months.&quot;</span>)</span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>  )</span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">fluidRow</span>(</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  <span class="fu">box</span>(</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Sales Trend Analysis&quot;</span>,</span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>    <span class="at">status =</span> <span class="st">&quot;primary&quot;</span>,</span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>    <span class="fu">maidr_output</span>(<span class="st">&quot;sales_plot&quot;</span>),</span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>    <span class="fu">hr</span>(),</span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a>    <span class="fu">p</span>(<span class="st">&quot;This plot shows monthly sales trends. Use arrow keys to navigate through months.&quot;</span>)</span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>  )</span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a>)</span></code></pre></div>
 </div>
 <div id="test-with-keyboard-only" class="section level3">
 <h3>3. Test with Keyboard Only</h3>
@@ -692,17 +714,17 @@ your Shiny app.</p>
 </div>
 <div id="provide-alternative-text" class="section level3">
 <h3>4. Provide Alternative Text</h3>
-<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>output<span class="sc">$</span>my_plot <span class="ot">&lt;-</span> <span class="fu">render_maidr</span>({</span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(data, <span class="fu">aes</span>(x, y)) <span class="sc">+</span></span>
-<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>    <span class="fu">geom_bar</span>(<span class="at">stat =</span> <span class="st">&quot;identity&quot;</span>) <span class="sc">+</span></span>
-<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>    <span class="fu">labs</span>(</span>
-<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>      <span class="at">title =</span> <span class="st">&quot;Clear, Descriptive Title&quot;</span>,</span>
-<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>      <span class="at">subtitle =</span> <span class="st">&quot;Additional context about the data&quot;</span>,</span>
-<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>      <span class="at">x =</span> <span class="st">&quot;X-axis label with units&quot;</span>,</span>
-<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a>      <span class="at">y =</span> <span class="st">&quot;Y-axis label with units&quot;</span></span>
-<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a>    )</span>
-<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a>  p</span>
-<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a>})</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>output<span class="sc">$</span>my_plot <span class="ot">&lt;-</span> <span class="fu">render_maidr</span>({</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(data, <span class="fu">aes</span>(x, y)) <span class="sc">+</span></span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>    <span class="fu">geom_bar</span>(<span class="at">stat =</span> <span class="st">&quot;identity&quot;</span>) <span class="sc">+</span></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>    <span class="fu">labs</span>(</span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>      <span class="at">title =</span> <span class="st">&quot;Clear, Descriptive Title&quot;</span>,</span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>      <span class="at">subtitle =</span> <span class="st">&quot;Additional context about the data&quot;</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a>      <span class="at">x =</span> <span class="st">&quot;X-axis label with units&quot;</span>,</span>
+<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a>      <span class="at">y =</span> <span class="st">&quot;Y-axis label with units&quot;</span></span>
+<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a>    )</span>
+<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a>  p</span>
+<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a>})</span></code></pre></div>
 </div>
 </div>
 <div id="performance-considerations" class="section level2">
@@ -721,7 +743,7 @@ faster</li>
 <div id="complete-example-application" class="section level2">
 <h2>Complete Example Application</h2>
 <p>See the complete MAIDR dashboard example in:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">system.file</span>(<span class="st">&quot;examples&quot;</span>, <span class="st">&quot;maidr_dashboard.R&quot;</span>, <span class="at">package =</span> <span class="st">&quot;maidr&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="fu">system.file</span>(<span class="st">&quot;examples&quot;</span>, <span class="st">&quot;maidr_dashboard.R&quot;</span>, <span class="at">package =</span> <span class="st">&quot;maidr&quot;</span>)</span></code></pre></div>
 <p>This example demonstrates: - Multiple plot types - Sidebar navigation
 - Accessibility features - Responsive layout - Professional styling</p>
 </div>

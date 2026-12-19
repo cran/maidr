@@ -33,12 +33,13 @@
 #'
 #' `vioplot::vioplot()`, `wordcloud::wordcloud()` and
 #' `quantmod::chartSeries()` are wrapped as well, once their package is
-#' loaded.
+#' loaded. So is `pheatmap::pheatmap()`, whose wrapper keeps the matrix it
+#' draws rather than recording a call; see [pheatmap()].
 #'
 #' ## `show()` and `methods::show()`
 #'
-#' maidr's [show()] takes a ggplot2 object or, with no argument, the last
-#' recorded Base R chart. Anything else it is given goes to
+#' maidr's [show()] takes a ggplot2 or lattice object or, with no argument,
+#' the last recorded Base R chart. Anything else it is given goes to
 #' `methods::show()`, so `show(x)` on an S4 object prints as it did before
 #' maidr was attached. In a script or a package, where what is masked
 #' depends on what else is attached, call `maidr::show()` and
@@ -61,6 +62,16 @@
 #' moment the package is attached and again in that error. The other way
 #' round it is `maidr::vioplot()`, `maidr::wordcloud()` or
 #' `maidr::chartSeries()`, called explicitly.
+#'
+#' ## Attach order for ROCR
+#'
+#' ROCR exports an S4 generic for `plot()`, so that `plot()` of a
+#' `performance` object draws its curve. Attached after maidr, that generic
+#' masks maidr's `plot()`, and no bare `plot()` call is recorded, whatever it
+#' draws. Attach ROCR before maidr, or call `maidr::plot()`; maidr says so
+#' when ROCR is attached after it. A precision-recall curve drawn as
+#' `plot(performance(pred, "prec", "rec"))` is then read as one, with the
+#' cutoff of each point.
 #'
 #' ## Calling an original directly
 #'
@@ -293,7 +304,8 @@ vioplot <- function(...) {
     }
   )
   if (call_failed) {
-    result <- retry_call_in_caller_frame(original, this_call, caller_env, result)
+    retried <- new.env(parent = emptyenv())
+    result <- retry_call_in_caller_frame(original, this_call, caller_env, result, retried)
   }
 
   args_list <- tryCatch(list(...), error = function(e) NULL)
@@ -301,6 +313,10 @@ vioplot <- function(...) {
   if (is.null(args_list)) {
     args_list <- as.list(this_call)[-1L]
     call_env <- snapshot_call_env(args_list, caller_env)
+    args_list <- with_drawn_titles(
+      args_list,
+      if (call_failed) as.list(retried) else forced_titles(...)
+    )
   }
 
   log_plot_call_to_device(

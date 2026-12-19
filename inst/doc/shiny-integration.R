@@ -276,6 +276,19 @@ knitr::opts_chunk$set(
 # # Also good: Responsive height
 # maidr_output("plot2", height = "auto")
 
+## ----size-example-------------------------------------------------------------
+# output$wide_plot <- render_maidr(
+#   ggplot(mtcars, aes(x = wt, y = mpg)) + geom_point(),
+#   fig_width = 10,
+#   fig_height = 4
+# )
+
+## ----hover-mode-example-------------------------------------------------------
+# output$quiet_plot <- render_maidr(
+#   ggplot(mtcars, aes(x = wt, y = mpg)) + geom_point(),
+#   hover_mode = "click"
+# )
+
 ## ----context-example----------------------------------------------------------
 # fluidRow(
 #   box(

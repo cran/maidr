@@ -4,7 +4,13 @@
 \alias{replay_plot_call}
 \title{Replay a recorded plot call with the original (unwrapped) function}
 \usage{
-replay_plot_call(function_name, args, call_env = NULL)
+replay_plot_call(
+  function_name,
+  args,
+  call_env = NULL,
+  arg_text = NULL,
+  rng_state = NULL
+)
 }
 \arguments{
 \item{function_name}{Name of the recorded function}
@@ -13,6 +19,13 @@ replay_plot_call(function_name, args, call_env = NULL)
 
 \item{call_env}{Environment captured when NSE arguments could not be
 forced at record time, or NULL when all args are plain values}
+
+\item{arg_text}{The text each argument was written as, NA where its
+value is replayed as it is, from \code{written_arg_text()}; or NULL}
+
+\item{rng_state}{The \code{.Random.seed} the call started from, which the
+replay draws from and then puts the session's own state back (see
+\code{with_random_state()}); or NULL to draw from the session's state}
 }
 \value{
 The result of the replayed call (invisibly)
@@ -23,5 +36,17 @@ recorded args contain unevaluated expressions (from non-standard
 evaluation, e.g. \code{curve(sin(x))} or \code{plot(y ~ x, subset = g == 1)}),
 the call is rebuilt and evaluated in the environment captured at record
 time so those expressions resolve exactly as they did originally.
+}
+\details{
+Such a call's titles are recorded as the values R drew (see
+\code{with_drawn_titles()}), and drawn as those values: evaluated again, a
+title's code would run what it does again, and could give another value.
+An expression vector among them is handed over quoted, as
+\code{call_with_written_args()} hands it.
+
+Otherwise the recorded values are drawn, each argument \code{arg_text} names
+passed under a symbol spelled as it was written (see
+\code{call_with_written_args()}), so a title R derives from that text comes
+out as it did in the user's own call.
 }
 \keyword{internal}

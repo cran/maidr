@@ -220,13 +220,14 @@ R 4.0, and \code{show()} from methods: the S4 display generic, which maidr's
 
 \code{vioplot::vioplot()}, \code{wordcloud::wordcloud()} and
 \code{quantmod::chartSeries()} are wrapped as well, once their package is
-loaded.
+loaded. So is \code{pheatmap::pheatmap()}, whose wrapper keeps the matrix it
+draws rather than recording a call; see \code{\link[=pheatmap]{pheatmap()}}.
 }
 
 \subsection{\code{show()} and \code{methods::show()}}{
 
-maidr's \code{\link[=show]{show()}} takes a ggplot2 object or, with no argument, the last
-recorded Base R chart. Anything else it is given goes to
+maidr's \code{\link[=show]{show()}} takes a ggplot2 or lattice object or, with no argument,
+the last recorded Base R chart. Anything else it is given goes to
 \code{methods::show()}, so \code{show(x)} on an S4 object prints as it did before
 maidr was attached. In a script or a package, where what is masked
 depends on what else is attached, call \code{maidr::show()} and
@@ -249,6 +250,17 @@ Attached after it, the package masks the wrapper, a bare \code{vioplot()},
 moment the package is attached and again in that error. The other way
 round it is \code{maidr::vioplot()}, \code{maidr::wordcloud()} or
 \code{maidr::chartSeries()}, called explicitly.
+}
+
+\subsection{Attach order for ROCR}{
+
+ROCR exports an S4 generic for \code{plot()}, so that \code{plot()} of a
+\code{performance} object draws its curve. Attached after maidr, that generic
+masks maidr's \code{plot()}, and no bare \code{plot()} call is recorded, whatever it
+draws. Attach ROCR before maidr, or call \code{maidr::plot()}; maidr says so
+when ROCR is attached after it. A precision-recall curve drawn as
+\code{plot(performance(pred, "prec", "rec"))} is then read as one, with the
+cutoff of each point.
 }
 
 \subsection{Calling an original directly}{

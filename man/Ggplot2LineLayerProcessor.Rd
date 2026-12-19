@@ -34,6 +34,7 @@ Processes line plot layers using the actual gridSVG structure discovered:
     \item \href{#method-Ggplot2LineLayerProcessor-format_x_value}{\code{Ggplot2LineLayerProcessor$format_x_value()}}
     \item \href{#method-Ggplot2LineLayerProcessor-extract_multiline_data}{\code{Ggplot2LineLayerProcessor$extract_multiline_data()}}
     \item \href{#method-Ggplot2LineLayerProcessor-extract_single_line_data}{\code{Ggplot2LineLayerProcessor$extract_single_line_data()}}
+    \item \href{#method-Ggplot2LineLayerProcessor-named_x_values}{\code{Ggplot2LineLayerProcessor$named_x_values()}}
     \item \href{#method-Ggplot2LineLayerProcessor-recover_x_values}{\code{Ggplot2LineLayerProcessor$recover_x_values()}}
     \item \href{#method-Ggplot2LineLayerProcessor-get_group_column}{\code{Ggplot2LineLayerProcessor$get_group_column()}}
     \item \href{#method-Ggplot2LineLayerProcessor-generate_selectors}{\code{Ggplot2LineLayerProcessor$generate_selectors()}}
@@ -191,12 +192,13 @@ nothing is mapped) and \code{column} (the mapped column name, or
   Extract axes labels for line layers, with a special case for
 moving-average geoms (e.g. \code{tidyquant::geom_ma}).
 
-By default the parent \code{LayerProcessor$extract_layer_axes()} reads the
-y-label from the layer's aesthetic mapping. For a moving-average
-overlay typically written as \code{geom_ma(aes(y = close), ma_fun = SMA, ...)},
-this yields the literal input-column name \code{"close"}, which is misleading:
-the value being plotted (and announced during navigation) is the moving
-average of \code{close}, not \code{close} itself. We detect \code{GeomMA} (the class of
+The parent \code{LayerProcessor$extract_layer_axes()} names y after the axis
+title, or after the layer's own aesthetic mapping when other layers
+plot something else on y. For a moving-average overlay typically
+written as \code{geom_ma(aes(y = close), ma_fun = SMA, ...)}, either name
+describes the prices it averages -- \code{"close"}, say -- which is
+misleading: the value being plotted (and announced during navigation)
+is the moving average of \code{close}, not \code{close} itself. We detect \code{GeomMA} (the class of
 tidyquant's geom_ma layer) and override the y-label accordingly. Plain
 \code{geom_line} / \code{geom_smooth} overlays are untouched.
   \subsection{Usage}{
@@ -515,7 +517,7 @@ or NULL}
 
 A plain number stays a number, so a line over a numeric column carries
 the same x a \code{geom_point()} over it does. Date / POSIXct / POSIXlt
-values are formatted via \code{format()} so that a \code{Date} column emits ISO
+values are written by \code{time_text()} so that a \code{Date} column emits ISO
 date strings (e.g. "2024-01-02") rather than the underlying numeric
 days-since-epoch representation produced by \code{ggplot_build()}, which
 keeps them aligned string-wise with
@@ -597,6 +599,40 @@ leaves the built value in place.}
   }
   \subsection{Returns}{
     List containing single series data
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Ggplot2LineLayerProcessor-named_x_values"></a>}}
+\if{latex}{\out{\hypertarget{method-Ggplot2LineLayerProcessor-named_x_values}{}}}
+\subsection{\code{Ggplot2LineLayerProcessor$named_x_values()}}{
+  The names the author gave the x breaks every point sits on.
+
+A continuous x whose breaks the author named with text,
+\code{scale_x_continuous(breaks = 1:12, labels = month.abb)}, codes a
+category with a number: the axis shows "Feb" where the data holds 2.
+When every point sits on a named break, the points are read by the
+names, as a factor's levels are (\code{tick_names_at()}); otherwise by
+their numbers. Labels a function makes from the numbers,
+\code{scales::label_dollar()} and the like, format them rather than name
+them, and reach the reader through the axis's format
+(\code{extract_format_config()}).
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Ggplot2LineLayerProcessor$named_x_values(layer_data, built, panel_index)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{layer_data}}{The built layer data, x as ggplot2 built it}
+      \item{\code{built}}{Built plot data}
+      \item{\code{panel_index}}{Index into \code{built$layout$panel_params}}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A character vector aligned to \code{layer_data}'s rows, or NULL
   }
 }
 

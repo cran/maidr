@@ -15,9 +15,13 @@ for individual points in the SVG structure.
 \subsection{Public methods}{
   \itemize{
     \item \href{#method-Ggplot2PointLayerProcessor-process}{\code{Ggplot2PointLayerProcessor$process()}}
+    \item \href{#method-Ggplot2PointLayerProcessor-colour_group_layers}{\code{Ggplot2PointLayerProcessor$colour_group_layers()}}
+    \item \href{#method-Ggplot2PointLayerProcessor-colour_is_discrete}{\code{Ggplot2PointLayerProcessor$colour_is_discrete()}}
     \item \href{#method-Ggplot2PointLayerProcessor-extract_axes_labels}{\code{Ggplot2PointLayerProcessor$extract_axes_labels()}}
     \item \href{#method-Ggplot2PointLayerProcessor-extract_axis_grid_info}{\code{Ggplot2PointLayerProcessor$extract_axis_grid_info()}}
     \item \href{#method-Ggplot2PointLayerProcessor-extract_data}{\code{Ggplot2PointLayerProcessor$extract_data()}}
+    \item \href{#method-Ggplot2PointLayerProcessor-announced_positions}{\code{Ggplot2PointLayerProcessor$announced_positions()}}
+    \item \href{#method-Ggplot2PointLayerProcessor-axis_time_format}{\code{Ggplot2PointLayerProcessor$axis_time_format()}}
     \item \href{#method-Ggplot2PointLayerProcessor-generate_selectors}{\code{Ggplot2PointLayerProcessor$generate_selectors()}}
     \item \href{#method-Ggplot2PointLayerProcessor-find_panel_grob}{\code{Ggplot2PointLayerProcessor$find_panel_grob()}}
     \item \href{#method-Ggplot2PointLayerProcessor-find_children_by_type}{\code{Ggplot2PointLayerProcessor$find_children_by_type()}}
@@ -86,6 +90,82 @@ for individual points in the SVG structure.
 }
 
 \if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Ggplot2PointLayerProcessor-colour_group_layers"></a>}}
+\if{latex}{\out{\hypertarget{method-Ggplot2PointLayerProcessor-colour_group_layers}{}}}
+\subsection{\code{Ggplot2PointLayerProcessor$colour_group_layers()}}{
+  One point layer per colour group, named as the legend names it
+
+\code{aes(colour = group)} draws each group of points in its own colour and
+names the colours in a legend. The layer was read as one cloud, each
+point carrying the group in a \code{color} field maidr.js does not read, so
+a reader never heard which group a point was in and could not walk one
+group at a time. The groups are now layers of their own, as a grouped
+lattice \code{xyplot()} and py-maidr's hue scatters are read: in the order
+the legend lists them, each named for its entry and the legend's title
+(\code{group_layer_name()}), and highlighted through its own points.
+
+ggplot2 draws every point of the layer in one grob, in row order, and
+the export numbers each \verb{<use>} by its place in it. A group's points are
+named by those numbers: a selector list matches in document order,
+which is the order the group's points are emitted in.
+
+A colour mapped to a continuous scale is a value, not a group, and is
+left as it was; so is a layer in which any point has no group. Only a
+plain \code{geom_point()} layer is split: a volcano or Manhattan layer,
+read through this processor too, is one reading with its threshold,
+and its colour groups are announced as each point's region.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Ggplot2PointLayerProcessor$colour_group_layers(
+  plot,
+  built,
+  points,
+  selectors,
+  axes
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{plot}}{The ggplot2 object}
+      \item{\code{built}}{Built plot data}
+      \item{\code{points}}{The layer's points, from \code{extract_data()}}
+      \item{\code{selectors}}{The layer's selectors, from \code{generate_selectors()}}
+      \item{\code{axes}}{The layer's axes}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A multi-layer result, or NULL when the layer is not grouped by
+colour into two groups or more
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Ggplot2PointLayerProcessor-colour_is_discrete"></a>}}
+\if{latex}{\out{\hypertarget{method-Ggplot2PointLayerProcessor-colour_is_discrete}{}}}
+\subsection{\code{Ggplot2PointLayerProcessor$colour_is_discrete()}}{
+  Whether the plot's colour scale is discrete
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Ggplot2PointLayerProcessor$colour_is_discrete(built)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{built}}{Built plot data}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    TRUE for a discrete colour scale; FALSE for a continuous one,
+or where the plot has none
+  }
+}
+
+\if{html}{\out{<hr>}}
 \if{html}{\out{<a id="method-Ggplot2PointLayerProcessor-extract_axes_labels"></a>}}
 \if{latex}{\out{\hypertarget{method-Ggplot2PointLayerProcessor-extract_axes_labels}{}}}
 \subsection{\code{Ggplot2PointLayerProcessor$extract_axes_labels()}}{
@@ -94,6 +174,10 @@ for individual points in the SVG structure.
 Returns per-axis objects with label and optional grid navigation fields
 (min, max, tickStep). Grid fields are only included when they can be
 successfully extracted from the built plot scales.
+
+Each label is the axis title unless the layer maps that axis itself and
+another layer plots something else there (see
+\code{layer_axis_label()}), the rule every other layer follows.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{Ggplot2PointLayerProcessor$extract_axes_labels(
@@ -171,6 +255,75 @@ Kept as a method so this class's own callers are unchanged.
   }
   \subsection{Returns}{
     List with points array and color information
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Ggplot2PointLayerProcessor-announced_positions"></a>}}
+\if{latex}{\out{\hypertarget{method-Ggplot2PointLayerProcessor-announced_positions}{}}}
+\subsection{\code{Ggplot2PointLayerProcessor$announced_positions()}}{
+  The positions one axis's points are sent at
+
+maidr.js orders a scatter's points, finds its extremes, measures its
+correlation and pitches its tones from numbers: the grammar's
+\code{ScatterPoint} holds a number on each axis. A date, date-time or
+clock-time axis sends the scale's own numbers -- days since 1970,
+seconds since 1970, seconds since midnight -- and its format draws them
+(\code{axis_time_format()}). Sent as strings, as they were, the points of a
+scatter over dates were walked in the order of their y values, \code{[} and
+\verb{]} found no extreme, the correlation and the x range went, and each
+tone failed. Any other axis is put back into the space the reader sees
+(\code{untransform_positions()}).
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Ggplot2PointLayerProcessor$announced_positions(
+  values,
+  built,
+  axis,
+  panel_id = NULL
+)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{values}}{The axis's built positions}
+      \item{\code{built}}{Built plot data}
+      \item{\code{axis}}{\code{"x"} or \code{"y"}}
+      \item{\code{panel_id}}{Panel ID for faceted plots (optional)}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The positions to send
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-Ggplot2PointLayerProcessor-axis_time_format"></a>}}
+\if{latex}{\out{\hypertarget{method-Ggplot2PointLayerProcessor-axis_time_format}{}}}
+\subsection{\code{Ggplot2PointLayerProcessor$axis_time_format()}}{
+  The format a date, date-time or clock-time axis is drawn with
+
+The kind follows the scale's transformation, \code{date}, \code{time} or \code{hms},
+and a date-time is drawn in the scale's time zone, as the histogram's
+bins are (\code{time_axis_format()}).
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{Ggplot2PointLayerProcessor$axis_time_format(built, axis, panel_id = NULL)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{built}}{Built plot data}
+      \item{\code{axis}}{\code{"x"} or \code{"y"}}
+      \item{\code{panel_id}}{Panel ID for faceted plots (optional)}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    An AxisFormat, or NULL for any other axis
   }
 }
 

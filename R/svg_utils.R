@@ -32,37 +32,27 @@ generate_unique_id <- function() {
 }
 
 #' Create enhanced SVG with maidr data
+#'
+#' The chart is drawn on an svglite page of the size [chart_canvas_size()]
+#' gives, at 72 pixels to the inch: the SVG's `width`, `height` and `viewBox`
+#' are that size.
+#'
 #' @param gt A gtable object
 #' @param maidr_data The maidr-data structure
-#' @param ... Additional arguments
+#' @param width,height The size to draw the chart at, in inches, or `NULL`
+#'   for maidr's own. A chart with a candlestick layer is drawn at least
+#'   12 x 6 in, which keeps quantmod `chartSeries()`'s title, its bracketed
+#'   date range and its date labels inside the SVG (quantmod issue #129).
 #' @return Character vector of SVG content
 #' @keywords internal
-create_enhanced_svg <- function(gt, maidr_data, ...) {
+create_enhanced_svg <- function(gt, maidr_data, width = NULL, height = NULL) {
   # Save current device
   current_dev <- grDevices::dev.cur()
 
-  # Device dimensions
-  # Default: 7x5 (existing aspect ratio used by all other plot types).
-  # Candlestick (chartSeries) needs a wider canvas (10x5) to keep
-  # chartSeries' centered title and right-side bracketed date range
-  # within the SVG viewBox. quantmod centers the title at ~10% of
-  # canvas width and the date bracket at ~91%; at 9 in (648 px) long
-  # titles still clipped on the left and the bracket extended ~44 px
-  # past the right edge. Bumping to 10 in (720 px) clears both for
-  # realistic ticker/title lengths. (See quantmod GH issue #129 for
-  # the underlying upstream layout limitation.)
-  # We widen ONLY when a candlestick layer is present in maidr_data,
-  # leaving all other plot types' visual aspect ratio unchanged.
   has_candlestick <- length(collect_candlestick_layers(maidr_data)) > 0L
-  # Candlestick needs a larger canvas (12x6 in -> 864x432 px) so that
-  # chartSeries' right-side date-range header and bottom date labels
-  # fit inside the SVG viewBox. This MUST match the gt_width/gt_height
-  # used in base_r_plot_orchestrator.R; otherwise the export draws content
-  # sized for 864x432 into a 720x360 viewBox, producing a background rect
-  # at (-180,-90) with size 1080x540 and right-axis labels only ~47 px
-  # from the right edge. See quantmod GH issue #129.
-  dev_width  <- if (has_candlestick) 12 else 7  # inches (was 10)
-  dev_height <- if (has_candlestick)  6 else 5  # inches (was 5)
+  size <- chart_canvas_size(width, height, candlestick = has_candlestick)
+  dev_width <- size[["width"]]
+  dev_height <- size[["height"]]
 
   # Draw on the svglite page the SVG is exported from, so everything
   # measured below (the violin coordinates) is measured on the layout the
@@ -86,9 +76,11 @@ create_enhanced_svg <- function(gt, maidr_data, ...) {
   if (has_candlestick) {
     gt <- clip_chartseries_panel_rects(gt)
   }
-  grid.draw(normalise_negative_rects(
-    split_vectorised_curve_grobs(repair_na_text_justification(gt))
-  ))
+  stacks <- take_bar_stacks(maidr_data)
+  maidr_data <- stacks$maidr_data
+  grid.draw(normalise_negative_rects(split_vectorised_curve_grobs(
+    repair_na_text_justification(outline_bar_stacks(gt, stacks$stacks))
+  )))
 
   # Inject svg_x/svg_y coordinates into violin_kde layers while we have
   # access to the grid viewports (must happen after grid.draw but before
@@ -97,11 +89,38 @@ create_enhanced_svg <- function(gt, maidr_data, ...) {
 
   svg_content <- export_svg_scene(svg_string, dev_width, dev_height)
 
+  finish_svg(svg_content, maidr_data, candlestick = has_candlestick)
+}
+
+#' Post-process the exported SVG and add the maidr-data attribute
+#'
+#' Under webR, libxml2 may be systemfonts' copy, which aborts the wasm when
+#' xml2 parses with it (#388), so the SVG is finished there without it, to
+#' the same bytes: see [finish_svg_markup()]. Everywhere else xml2 does it,
+#' in [finish_svg_xml2()].
+#'
+#' @param svg_content Character vector of SVG lines, as exported
+#' @param maidr_data The maidr-data structure
+#' @param candlestick Whether the chart has a candlestick layer
+#' @return Character vector of SVG lines
+#' @keywords internal
+finish_svg <- function(svg_content, maidr_data, candlestick = FALSE) {
+  if (is_webr()) {
+    return(finish_svg_markup(svg_content, maidr_data, candlestick = candlestick))
+  }
+  finish_svg_xml2(svg_content, maidr_data, candlestick = candlestick)
+}
+
+#' [finish_svg()] with xml2
+#' @inheritParams finish_svg
+#' @return Character vector of SVG lines
+#' @keywords internal
+finish_svg_xml2 <- function(svg_content, maidr_data, candlestick = FALSE) {
   # Candlestick post-processing + maidr-data injection. Parse the SVG
   # ONCE and apply all transformations to the same xml2 document (which
   # xml2 mutates in place); re-parsing between each step is O(document)
   # per step and dominated rendering time for large charts.
-  if (has_candlestick && requireNamespace("xml2", quietly = TRUE)) {
+  if (candlestick && requireNamespace("xml2", quietly = TRUE)) {
     svg_doc <- tryCatch(
       xml2::read_xml(paste(svg_content, collapse = "\n")),
       error = function(e) NULL
@@ -128,9 +147,7 @@ create_enhanced_svg <- function(gt, maidr_data, ...) {
     }
   }
 
-  svg_content <- add_maidr_data_to_svg(svg_content, maidr_data)
-
-  svg_content
+  add_maidr_data_to_svg(svg_content, maidr_data)
 }
 
 #' Repair NA text-grob justification so gridSVG can export the tree
@@ -563,6 +580,152 @@ split_one_curve <- function(curve) {
   )
 }
 
+#' The selector naming the outline drawn over each stacked bar
+#'
+#' A bar layer whose bars are stacks of rects (see
+#' `Ggplot2BarLayerProcessor$stack_rows()`) is highlighted through one
+#' invisible rect per bar, which [outline_bar_stacks()] draws beside the
+#' stack's rects as a grob named `<rect grob>.bars`. Its rects are the bars,
+#' in the order they are read, so this selector matches one element per bar.
+#'
+#' @param grob_name The name of the rect grob the stacks are drawn in.
+#' @return A CSS selector string.
+#' @keywords internal
+bar_stack_selector <- function(grob_name) {
+  id <- paste0(grob_name, ".bars.1")
+  paste0("#", gsub(".", "\\.", id, fixed = TRUE), " rect")
+}
+
+#' Take the stacked bars a chart's layers declare
+#'
+#' A layer whose bars are stacks of rects carries `.bar_stacks` -- the name
+#' of its rect grob and the positions of each bar's rects in it -- for
+#' [outline_bar_stacks()]. The field is removed here: it describes the
+#' drawing, not the data, and must not reach the emitted JSON.
+#'
+#' @param maidr_data The maidr-data structure.
+#' @return A list: `maidr_data` without the fields, and `stacks`, one entry
+#'   per layer that had one.
+#' @keywords internal
+take_bar_stacks <- function(maidr_data) {
+  stacks <- list()
+  for (row_idx in seq_along(maidr_data$subplots)) {
+    for (cell_idx in seq_along(maidr_data$subplots[[row_idx]])) {
+      cell <- maidr_data$subplots[[row_idx]][[cell_idx]]
+      for (layer_idx in seq_along(cell$layers)) {
+        stack <- cell$layers[[layer_idx]]$.bar_stacks
+        if (is.null(stack)) next
+        stacks[[length(stacks) + 1L]] <- stack
+        maidr_data$subplots[[row_idx]][[cell_idx]]$layers[[layer_idx]]$.bar_stacks <- NULL
+      }
+    }
+  }
+  list(maidr_data = maidr_data, stacks = stacks)
+}
+
+#' Draw an invisible rect over each stacked bar
+#'
+#' `geom_bar(stat = "identity")` and `geom_col()` draw a category's rows as a
+#' stack of rects, one per row, which reads as one bar when nothing tells the
+#' segments apart. maidr.js highlights a bar through one element, so each
+#' stack is given one: a rect spanning its segments, with no fill and no
+#' outline, so the drawing is unchanged. The rect grob is wrapped in a gTree
+#' with these rects after it; the grob keeps its name, so its rects keep
+#' their ids.
+#'
+#' A rect grob whose position and size are not all in one unit, or whose
+#' rects the stacks do not index, is left alone: its bars then have no
+#' highlight, which is what they had.
+#'
+#' @param grob A grob, gTree, gList, or gtable (or NULL)
+#' @param stacks The stacks from [take_bar_stacks()]: each a list of `grob`,
+#'   a rect grob's name, and `bars`, a list of the positions of each bar's
+#'   rects in it.
+#' @return The same tree with the outlines drawn after each stacked grob
+#' @keywords internal
+outline_bar_stacks <- function(grob, stacks) {
+  if (is.null(grob) || length(stacks) == 0L) {
+    return(grob)
+  }
+  named <- stats::setNames(
+    lapply(stacks, function(s) s$bars),
+    vapply(stacks, function(s) s$grob, character(1))
+  )
+
+  wrap <- function(g) {
+    if (inherits(g, "rect") && !is.null(g$name) && g$name %in% names(named)) {
+      outline <- bar_stack_outline(g, named[[g$name]])
+      if (is.null(outline)) {
+        return(g)
+      }
+      vp <- g$vp
+      g$vp <- NULL
+      return(grid::gTree(
+        children = grid::gList(g, outline),
+        name = paste0(g$name, ".stacked"),
+        vp = vp
+      ))
+    }
+    for (field in c("children", "grobs")) {
+      if (!is.null(g[[field]])) {
+        for (i in seq_along(g[[field]])) {
+          g[[field]][[i]] <- wrap(g[[field]][[i]])
+        }
+      }
+    }
+    if (inherits(g, "gList")) {
+      for (i in seq_along(g)) {
+        g[[i]] <- wrap(g[[i]])
+      }
+    }
+    g
+  }
+  wrap(grob)
+}
+
+#' One rect per stacked bar, spanning the rects it is drawn as
+#' @param rect A rect grob.
+#' @param bars A list of the positions of each bar's rects in `rect`.
+#' @return A rect grob named `<name>.bars`, or NULL when `rect` cannot be
+#'   measured without a viewport.
+#' @keywords internal
+bar_stack_outline <- function(rect, bars) {
+  fields <- list(x = rect$x, y = rect$y, width = rect$width, height = rect$height)
+  if (!all(vapply(fields, grid::is.unit, logical(1)))) {
+    return(NULL)
+  }
+  unit_name <- unique(unlist(lapply(fields, grid::unitType)))
+  if (length(unit_name) != 1L) {
+    return(NULL)
+  }
+  n <- max(lengths(fields))
+  at <- unlist(bars)
+  if (length(at) == 0L || anyNA(at) || min(at) < 1L || max(at) > n) {
+    return(NULL)
+  }
+  value <- lapply(fields, function(u) rep(as.numeric(u), length.out = n))
+  left <- value$x - rect_anchor(rect, "horizontal") * value$width
+  bottom <- value$y - rect_anchor(rect, "vertical") * value$height
+  right <- left + value$width
+  top <- bottom + value$height
+  span <- function(low, high, f) {
+    vapply(bars, function(i) f(c(low[i], high[i]), na.rm = TRUE), numeric(1))
+  }
+  x0 <- span(left, right, min)
+  x1 <- span(left, right, max)
+  y0 <- span(bottom, top, min)
+  y1 <- span(bottom, top, max)
+  grid::rectGrob(
+    x = grid::unit(x0, unit_name),
+    y = grid::unit(y0, unit_name),
+    width = grid::unit(x1 - x0, unit_name),
+    height = grid::unit(y1 - y0, unit_name),
+    just = c("left", "bottom"),
+    gp = grid::gpar(col = NA, fill = NA),
+    name = paste0(rect$name, ".bars")
+  )
+}
+
 #' Inject svg_x/svg_y coordinates into violin_kde layer data
 #'
 #' After `grid.draw(gt)` has been called on a PDF device, this function
@@ -909,6 +1072,15 @@ inject_candlestick_open_close_doc <- function(svg_doc, maidr_data) {
     n_use <- min(n, n_candles)
     if (n_use == 0) next
 
+    marks <- candlestick_open_close_marks(
+      x = xml2::xml_attr(rects[seq_len(n_use)], "x"),
+      y = xml2::xml_attr(rects[seq_len(n_use)], "y"),
+      width = xml2::xml_attr(rects[seq_len(n_use)], "width"),
+      height = xml2::xml_attr(rects[seq_len(n_use)], "height"),
+      layer = layer,
+      rect_index = rect_index
+    )
+
     opens_node <- xml2::xml_add_sibling(
       body_g, "g",
       id = sprintf("maidr-cs-opens-%s", rect_index),
@@ -919,58 +1091,69 @@ inject_candlestick_open_close_doc <- function(svg_doc, maidr_data) {
       id = sprintf("maidr-cs-closes-%s", rect_index),
       .where = "after"
     )
-
-    fmt <- function(v) format(v, trim = TRUE, scientific = FALSE)
-
-    for (i in seq_len(n_use)) {
-      rect <- rects[[i]]
-      x  <- suppressWarnings(as.numeric(xml2::xml_attr(rect, "x")))
-      y  <- suppressWarnings(as.numeric(xml2::xml_attr(rect, "y")))
-      w  <- suppressWarnings(as.numeric(xml2::xml_attr(rect, "width")))
-      h  <- suppressWarnings(as.numeric(xml2::xml_attr(rect, "height")))
-      if (any(is.na(c(x, y, w, h)))) next
-
-      trend <- layer$data[[i]]$trend
-      # In gridSVG's flipped local space, smaller raw y = lower data value.
-      # Bull (close > open): open is the lower edge -> y; close -> y + h.
-      # Bear (close < open): open is the higher edge -> y + h; close -> y.
-      if (identical(trend, "Bull")) {
-        open_y  <- y
-        close_y <- y + h
-      } else if (identical(trend, "Bear")) {
-        open_y  <- y + h
-        close_y <- y
-      } else {
-        # Neutral: open == close; place both at the rect's y edge.
-        open_y  <- y
-        close_y <- y
-      }
-
-      xml2::xml_add_child(
-        opens_node, "line",
-        id = sprintf("maidr-cs-open-%s-%d", rect_index, i),
-        x1 = fmt(x),
-        y1 = fmt(open_y),
-        x2 = fmt(x + w),
-        y2 = fmt(open_y),
-        stroke = "none",
-        fill = "none"
-      )
-      xml2::xml_add_child(
-        closes_node, "line",
-        id = sprintf("maidr-cs-close-%s-%d", rect_index, i),
-        x1 = fmt(x),
-        y1 = fmt(close_y),
-        x2 = fmt(x + w),
-        y2 = fmt(close_y),
-        stroke = "none",
-        fill = "none"
-      )
+    for (attrs in marks$opens) {
+      do.call(xml2::xml_add_child, c(list(opens_node, "line"), as.list(attrs)))
+    }
+    for (attrs in marks$closes) {
+      do.call(xml2::xml_add_child, c(list(closes_node, "line"), as.list(attrs)))
     }
     modified <- TRUE
   }
 
   modified
+}
+
+#' The invisible open and close lines of a candlestick layer
+#'
+#' One pair per candle rect, at the rect's open and close edges: in the
+#' flipped local space the export draws in, a smaller raw y is a lower data
+#' value. A Bull candle (close > open) opens at its lower edge `y` and closes
+#' at `y + h`, a Bear one the other way round, and a neutral one (open ==
+#' close) has both at `y`. A rect whose geometry does not read as numbers
+#' gets none.
+#'
+#' Shared by the xml2 path and the one under webR ([finish_svg_markup()]),
+#' so the two write the same lines.
+#'
+#' @param x,y,width,height The rects' attributes, as strings.
+#' @param layer The candlestick layer, whose `data[[i]]$trend` is read.
+#' @param rect_index The index naming the layer's groups and lines.
+#' @return A list of `opens` and `closes`, each a list of the lines'
+#'   attributes as named character vectors.
+#' @keywords internal
+candlestick_open_close_marks <- function(x, y, width, height, layer, rect_index) {
+  fmt <- function(v) format(v, trim = TRUE, scientific = FALSE)
+  opens <- list()
+  closes <- list()
+  for (i in seq_along(x)) {
+    xi <- suppressWarnings(as.numeric(x[[i]]))
+    yi <- suppressWarnings(as.numeric(y[[i]]))
+    w <- suppressWarnings(as.numeric(width[[i]]))
+    h <- suppressWarnings(as.numeric(height[[i]]))
+    if (any(is.na(c(xi, yi, w, h)))) next
+
+    trend <- layer$data[[i]]$trend
+    if (identical(trend, "Bull")) {
+      open_y <- yi
+      close_y <- yi + h
+    } else if (identical(trend, "Bear")) {
+      open_y <- yi + h
+      close_y <- yi
+    } else {
+      open_y <- yi
+      close_y <- yi
+    }
+
+    line <- function(id, at) {
+      c(
+        id = id, x1 = fmt(xi), y1 = fmt(at), x2 = fmt(xi + w), y2 = fmt(at),
+        stroke = "none", fill = "none"
+      )
+    }
+    opens[[length(opens) + 1L]] <- line(sprintf("maidr-cs-open-%s-%d", rect_index, i), open_y)
+    closes[[length(closes) + 1L]] <- line(sprintf("maidr-cs-close-%s-%d", rect_index, i), close_y)
+  }
+  list(opens = opens, closes = closes)
 }
 
 #' Collect all candlestick layers in a maidr_data structure
@@ -1082,33 +1265,18 @@ adjust_chartseries_bracket <- function(svg_content, maidr_data) {
 #' @keywords internal
 adjust_chartseries_bracket_doc <- function(svg_doc) {
   svg_root <- xml2::xml_root(svg_doc)
-  viewbox <- xml2::xml_attr(svg_root, "viewBox")
-  if (is.na(viewbox)) {
+  safe_x <- chartseries_bracket_x(xml2::xml_attr(svg_root, "viewBox"))
+  if (is.null(safe_x)) {
     return(FALSE)
   }
-  vb_parts <- suppressWarnings(
-    as.numeric(strsplit(viewbox, "\\s+")[[1]])
-  )
-  if (length(vb_parts) < 4L || any(is.na(vb_parts)) || vb_parts[3] <= 0) {
-    return(FALSE)
-  }
-  vb_width <- vb_parts[3]
-  safe_x <- vb_width * 0.95  # 5% right padding
 
   ns <- c(svg = "http://www.w3.org/2000/svg")
   text_nodes <- xml2::xml_find_all(svg_doc, ".//svg:text", ns)
 
-  # Pattern: [YYYY-MM-DD/YYYY-MM-DD] (allow leading/trailing whitespace).
-  bracket_re <- paste0(
-    "^\\s*\\[\\s*\\d{4}-\\d{2}-\\d{2}",
-    "\\s*/\\s*",
-    "\\d{4}-\\d{2}-\\d{2}\\s*\\]\\s*$"
-  )
-
   modified <- FALSE
   for (node in text_nodes) {
     content <- xml2::xml_text(node)
-    if (grepl(bracket_re, content)) {
+    if (grepl(chartseries_bracket_re, content)) {
       # The text is written inside groups that translate it (the export
       # places each label with `translate(x, y)` and draws it at its
       # origin), so its own `x` is relative to them: subtract theirs.
@@ -1125,6 +1293,33 @@ adjust_chartseries_bracket_doc <- function(svg_doc) {
   }
 
   modified
+}
+
+# chartSeries' date-range header: [YYYY-MM-DD/YYYY-MM-DD], allowing
+# whitespace around it.
+chartseries_bracket_re <- paste0(
+  "^\\s*\\[\\s*\\d{4}-\\d{2}-\\d{2}",
+  "\\s*/\\s*",
+  "\\d{4}-\\d{2}-\\d{2}\\s*\\]\\s*$"
+)
+
+#' Where chartSeries' date-range header is moved to
+#'
+#' @param viewbox The SVG's `viewBox`, or `NA`.
+#' @return 95% of the viewBox's width (5% right padding), or `NULL` when it
+#'   cannot be read.
+#' @keywords internal
+chartseries_bracket_x <- function(viewbox) {
+  if (length(viewbox) != 1L || is.na(viewbox)) {
+    return(NULL)
+  }
+  vb_parts <- suppressWarnings(
+    as.numeric(strsplit(unname(viewbox), "\\s+")[[1]])
+  )
+  if (length(vb_parts) < 4L || any(is.na(vb_parts)) || vb_parts[3] <= 0) {
+    return(NULL)
+  }
+  vb_parts[3] * 0.95
 }
 
 #' The x offset of an SVG `translate()` transform
@@ -1208,10 +1403,7 @@ strip_chartseries_date_axis_doc <- function(svg_doc) {
   modified <- FALSE
 
   # Strip only the axis line and tick marks; keep the date labels.
-  for (id_substr in c(
-    "bottom-axis-line-",
-    "bottom-axis-ticks-"
-  )) {
+  for (id_substr in chartseries_date_axis_ids) {
     xpath <- sprintf("//svg:g[contains(@id, '%s')]", id_substr)
     nodes <- xml2::xml_find_all(svg_doc, xpath, ns)
     if (length(nodes) > 0L) {
@@ -1222,6 +1414,10 @@ strip_chartseries_date_axis_doc <- function(svg_doc) {
 
   modified
 }
+
+# The id parts of the chartSeries groups stripped from the SVG.
+chartseries_date_axis_ids <- c("bottom-axis-line-", "bottom-axis-ticks-")
+chartseries_right_axis_ids <- c("right-axis-line-", "right-axis-ticks-")
 
 #' Strip the right y-axis line and ticks from chartSeries candlestick SVG
 #'
@@ -1286,9 +1482,9 @@ strip_chartseries_right_axis_doc <- function(svg_doc) {
 
   # Strip the misplaced right-axis line and ticks; keep the numeric price
   # labels so the y-scale remains visible to sighted users.
-  xpath <- paste0(
-    "//svg:g[contains(@id, 'right-axis-line-') or ",
-    "contains(@id, 'right-axis-ticks-')]"
+  xpath <- sprintf(
+    "//svg:g[%s]",
+    paste(sprintf("contains(@id, '%s')", chartseries_right_axis_ids), collapse = " or ")
   )
   nodes <- xml2::xml_find_all(svg_doc, xpath, ns)
   if (length(nodes) > 0L) {
@@ -1368,8 +1564,10 @@ drop_empty_selectors <- function(node) {
 #' for `bar` and `hist` (`src/model/bar.ts`), a per-series grid for the
 #' segmented bars and `mosaic` (`src/model/segmented.ts`), and nothing at all
 #' for `point` and `pie`, whose models read `layer.selectors as string`
-#' (`src/model/scatter.ts`, `src/model/pie.ts`). `dot` and `lollipop` are
-#' built by the `bar` model; `heat` reads a string or a per-cell grid
+#' (`src/model/scatter.ts`, `src/model/pie.ts`) -- as do `volcano` and
+#' `manhattan`, built by the scatter model (`src/model/volcano.ts`). `dot`
+#' and `lollipop` are built by the `bar` model; `heat` reads a string or a
+#' per-cell grid
 #' (`src/model/heatmap.ts`). maidr.js 3.x read a one-element array as the
 #' string it held, which is why every processor here that returns
 #' `list(selector)` was fine until the bundle moved to 4.0 (#316).
@@ -1383,7 +1581,7 @@ drop_empty_selectors <- function(node) {
 #' @keywords internal
 SINGLE_SELECTOR_LAYER_TYPES <- c(
   "bar", "hist", "dot", "lollipop",
-  "point",
+  "point", "volcano", "manhattan",
   "pie",
   "dodged_bar", "stacked_bar", "stacked_normalized_bar", "mosaic",
   "heat"
@@ -1489,7 +1687,13 @@ records_as_frames <- function(node) {
   if (!is.list(node) || is.data.frame(node) || length(node) == 0) {
     return(node)
   }
-  if (is_record_run(node)) {
+  # The check and the columns in C++; NA leaves an exotic run (a pairlist
+  # record) to the R version below.
+  frame <- record_run_frame_cpp(node)
+  if (is.data.frame(frame)) {
+    return(frame)
+  }
+  if (identical(frame, NA) && is_record_run(node)) {
     fields <- names(node[[1]])
     columns <- lapply(fields, function(field) {
       unlist(lapply(node, .subset2, field), use.names = FALSE)
@@ -1567,8 +1771,143 @@ is_flat_record <- function(record, fields, types) {
 #' @return NULL (invisible)
 #' @keywords internal
 set_maidr_data_attr <- function(svg_doc, maidr_data) {
-  maidr_data <- drop_empty_selectors(maidr_data)
-  maidr_data <- flatten_single_selectors(maidr_data)
+  xml2::xml_attr(svg_doc, "maidr-data") <- maidr_data_json(maidr_data)
+
+  invisible(NULL)
+}
+
+#' A layer `title` as maidr.js reads it: one string, or none
+#'
+#' maidr.js reads a layer's `title` as text. A layer processor that names no
+#' title leaves `NULL` in the slot the orchestrator gives it, and
+#' `jsonlite::toJSON()` writes `NULL` as an empty object, `{}`. maidr.js took
+#' that object for a title and failed on it: `d` opened no description, and
+#' `L` then `T` said nothing and left the reader in label mode, where every
+#' other key was refused. A ggplot2 box plot, heat map, scatter plot,
+#' smooth, violin, volcano and gantt chart all carried one.
+#'
+#' A value that is not a string, a factor level for instance, is written as
+#' the string it prints as, and lines given as several strings are joined
+#' with a space. Anything else is dropped, and a layer without a title is
+#' read under the figure's.
+#'
+#' @param title A layer's `title`, as a processor returned it
+#' @return One string, or `NULL`
+#' @keywords internal
+layer_title_text <- function(title) {
+  if (!is.atomic(title) || length(title) == 0L) {
+    return(NULL)
+  }
+  text <- as.character(title)
+  text <- text[!is.na(text)]
+  if (length(text) == 0L) {
+    return(NULL)
+  }
+  paste(text, collapse = " ")
+}
+
+#' The title every panel of a figure carries
+#'
+#' A figure of several panels that draws no title over them, with
+#' `title(outer = TRUE)` or `plot_annotation()`, is still titled when every
+#' one of its panels carries the same title: a `par(mfrow)` grid of four
+#' plots each given `main = "Weekly sales"` is a page of weekly sales. A
+#' panel's title is the first title among its layers: a Base R plot drawn
+#' over an untitled one with `par(new = TRUE)` titles the panel, and the
+#' lines or points drawn on a plot have no title of their own. It is
+#' compared without the spaces around it, which are not seen: R keeps
+#' them, so `"Sales"` and `"Sales "` are one title on the page. A cell with
+#' no layers, where nothing was drawn, is passed over, and a panel with no
+#' titled layer leaves the figure untitled.
+#'
+#' @param subplots The figure's subplots, its grid flattened to a list
+#' @return The title, or NULL when the panels' titles differ or one has none
+#' @keywords internal
+shared_subplot_title <- function(subplots) {
+  titles <- character(0)
+  for (cell in subplots) {
+    if (!is.list(cell) || length(cell$layers) == 0L) {
+      next
+    }
+    title <- ""
+    for (layer in cell$layers) {
+      title <- trimws(layer_title_text(layer$title) %||% "")
+      if (nzchar(title)) {
+        break
+      }
+    }
+    if (!nzchar(title)) {
+      return(NULL)
+    }
+    titles <- c(titles, title)
+  }
+  if (length(titles) > 0L && all(titles == titles[1L])) titles[1L]
+}
+
+#' Every layer's `title` one string or absent
+#'
+#' See [layer_title_text()].
+#'
+#' @param maidr_data The maidr-data structure
+#' @return The structure, its layer titles one string each or absent
+#' @keywords internal
+layer_titles_as_text <- function(maidr_data) {
+  if (!is.list(maidr_data) || !is.list(maidr_data$subplots)) {
+    return(maidr_data)
+  }
+  cell_titles <- function(cell) {
+    if (!is.list(cell) || !is.list(cell$layers)) {
+      return(cell)
+    }
+    for (k in seq_along(cell$layers)) {
+      layer <- cell$layers[[k]]
+      if (is.list(layer) && "title" %in% names(layer)) {
+        # Assigning NULL removes the field.
+        layer[["title"]] <- layer_title_text(layer[["title"]])
+        cell$layers[[k]] <- layer
+      }
+    }
+    cell
+  }
+  # `subplots` is a grid, rows of cells; a payload built by hand may give
+  # the cells directly.
+  for (row_index in seq_along(maidr_data$subplots)) {
+    row <- maidr_data$subplots[[row_index]]
+    if (!is.list(row)) {
+      next
+    }
+    if ("layers" %in% names(row)) {
+      maidr_data$subplots[[row_index]] <- cell_titles(row)
+    } else {
+      for (col_index in seq_along(row)) {
+        if (is.list(row[[col_index]])) {
+          row[[col_index]] <- cell_titles(row[[col_index]])
+        }
+      }
+      maidr_data$subplots[[row_index]] <- row
+    }
+  }
+  maidr_data
+}
+
+#' The `maidr-data` attribute's JSON
+#'
+#' Selectors that resolved nothing are dropped and single ones flattened
+#' first, and layer titles are made text; see [set_maidr_data_attr()] and
+#' [layer_titles_as_text()].
+#'
+#' @param maidr_data The maidr-data structure
+#' @return The JSON, a `json` string
+#' @keywords internal
+maidr_data_json <- function(maidr_data) {
+  # Both passes visit every node of the payload, every data point
+  # included, so they run in C++; a classed list is handed back to the R
+  # versions, whose `$<-` and `[<-` could dispatch on it.
+  maidr_data <- drop_empty_selectors_cpp(maidr_data, drop_empty_selectors)
+  maidr_data <- flatten_single_selectors_cpp(
+    maidr_data, SINGLE_SELECTOR_LAYER_TYPES, flatten_single_selectors, join_selector_list
+  )
+  maidr_data <- layer_titles_as_text(maidr_data)
 
   # `na = "null"` ensures NA y-values (e.g. the leading rows of an SMA
   # moving-average line) serialize to JSON `null` rather than the string
@@ -1577,16 +1916,12 @@ set_maidr_data_attr <- function(svg_doc, maidr_data) {
   # `digits = NA` keeps full numeric precision: jsonlite's default of 4
   # decimal digits silently rounds data values (0.123456 -> 0.1235) in
   # the announced output.
-  maidr_json <- jsonlite::toJSON(
+  jsonlite::toJSON(
     records_as_frames(maidr_data),
     auto_unbox = TRUE,
     na = "null",
     digits = NA
   )
-
-  xml2::xml_attr(svg_doc, "maidr-data") <- maidr_json
-
-  invisible(NULL)
 }
 
 #' Create HTML document with dependencies
@@ -1669,9 +2004,8 @@ maidr_responsive_dependency <- function() {
     # portion. `overflow: visible` un-clips those rectangles and causes
     # the volume bars to spill far below the chart panel. Label fitting
     # for chartSeries date-range header and bottom date labels is handled
-    # instead by enlarging the device canvas (see gt_width/gt_height in
-    # base_r_plot_orchestrator.R and dev_width/dev_height in
-    # create_enhanced_svg() below).
+    # instead by enlarging the device canvas (see MAIDR_CANDLESTICK_SIZE in
+    # chart_size.R).
     '  }',
     '</style>',
     sep = "\n"
@@ -1697,7 +2031,9 @@ save_html_document <- function(html_doc, file) {
 #' @param html_doc An htmltools HTML document object
 #' @keywords internal
 display_html <- function(html_doc) {
-  if (Sys.getenv("RSTUDIO") == "1") {
+  if (is_webr()) {
+    display_html_webr(html_doc)
+  } else if (Sys.getenv("RSTUDIO") == "1") {
     htmltools::html_print(html_doc)
   } else {
     temp_file <- tempfile(fileext = ".html")
@@ -1710,7 +2046,9 @@ display_html <- function(html_doc) {
 #' @param file HTML file path
 #' @keywords internal
 display_html_file <- function(file) {
-  if (Sys.getenv("RSTUDIO") == "1") {
+  if (is_webr()) {
+    maidr_webr_display(maidr_inline_local_assets(file))
+  } else if (Sys.getenv("RSTUDIO") == "1") {
     htmltools::html_print(htmltools::includeHTML(file))
   } else {
     utils::browseURL(file)
@@ -1985,6 +2323,19 @@ non_ascii_to_references <- function(x) {
   x
 }
 
+# The features a chart's frame delegates, each with the origins it goes to.
+#
+# A feature named in `allow` with no allowlist goes to `'src'` alone, the
+# origin the frame was loaded from. On a page opened from disk (`file:`), such
+# as a knitted report, that origin is opaque and `'src'` matches nothing, so
+# naming a feature took it away: Web Bluetooth, Web Serial and WebHID were all
+# denied, and maidr.js greyed out both of its connect buttons (#373). A
+# feature the attribute does not name would fall back to its default, `self`.
+# Naming `'self'` as well as `'src'` gives the frame the features wherever its
+# page has them, from disk or served; a page served over HTTP is unchanged,
+# and a page on another origin still delegates only what it was given.
+MAIDR_FRAME_ALLOW <- "bluetooth 'self' 'src'; serial 'self' 'src'; hid 'self' 'src'"
+
 #' Create iframe HTML tag for isolated MAIDR plot
 #'
 #' Creates an iframe element whose `srcdoc` carries the complete MAIDR plot.
@@ -2026,7 +2377,8 @@ create_maidr_iframe <- function(svg_content, width = "100%", height = "450px",
   # is itself cross-origin, which is what an RMarkdown document embedded in
   # another site is. This delegates a capability rather than creating one --- a
   # frame cannot receive a feature the embedding page lacks, and the browser
-  # still asks the reader to pick the device.
+  # still asks the reader to pick the device. Each feature names its origins,
+  # `'self'` and `'src'`, for a page opened from disk (`MAIDR_FRAME_ALLOW`).
   #
   # Same-origin cuts both ways and it is worth saying so: script inside the
   # frame can now reach this document, where a `data:` frame could not. What
@@ -2041,9 +2393,10 @@ create_maidr_iframe <- function(svg_content, width = "100%", height = "450px",
   srcdoc <- escape_for_attribute(standalone_html)
 
   iframe_html <- sprintf(
-    '<iframe id="maidr-iframe-%s" srcdoc="%s" allow="bluetooth; serial" style="width: %s; height: %s; border: none; display: block; margin: 0 auto; outline: none;" role="img" tabindex="0"></iframe>',
+    '<iframe id="maidr-iframe-%s" srcdoc="%s" allow="%s" style="width: %s; height: %s; border: none; display: block; margin: 0 auto; outline: none;" role="img" tabindex="0"></iframe>',
     plot_id,
     srcdoc,
+    MAIDR_FRAME_ALLOW,
     width,
     height
   )
@@ -2097,12 +2450,23 @@ create_maidr_iframe <- function(svg_content, width = "100%", height = "450px",
 #' @return Character string with a script tag
 #' @keywords internal
 maidr_iframe_host_script <- function() {
+  paste0("<script>", maidr_iframe_host_script_code(), "</script>")
+}
+
+#' The listener [maidr_iframe_host_script()] registers, as JavaScript
+#'
+#' The same code without its `<script>` element, for a page that runs it
+#' itself, as the webR path does with `new Function()`.
+#'
+#' @return Character string of JavaScript
+#' @keywords internal
+maidr_iframe_host_script_code <- function() {
   # `inst/htmlwidgets/maidr.js` carries its own copy of both listeners, because
   # the widget binding sets the iframe HTML through `innerHTML` and a script
   # element assigned that way never runs. Change one and change the other:
   # nothing checks that the two agree.
   paste0(
-    "<script>(function() {",
+    "(function() {",
     "if (window.__maidrIframeHost) return;",
     "window.__maidrIframeHost = true;",
     "var FRAMES = \"iframe[id^='maidr-iframe-'], iframe[id^='maidr-fallback-']\";",
@@ -2169,7 +2533,7 @@ maidr_iframe_host_script <- function() {
     "}",
     "}",
     "});",
-    "})();</script>"
+    "})();"
   )
 }
 

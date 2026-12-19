@@ -1,3 +1,1712 @@
+# maidr 0.6.1
+
+* Shorten the Windows CRAN test run while preserving the full suite in CI.
+  There are no runtime changes from 0.6.0.
+
+# maidr 0.6.0
+
+## Breaking changes
+
+* maidr is now licensed under the MIT License instead of GPL (>= 3)
+  (`License: MIT + file LICENSE`), as is the MAIDR JavaScript library it
+  bundles.
+
+## New Features
+
+### Chart size
+
+* A chart's size can be set, in inches as `ggplot2::ggsave()` and knitr's
+  `fig.width` take one: `show()` and `save_html()` take `width` and
+  `height`, and `render_maidr()` takes `fig_width` and `fig_height`, while
+  `maidr_output()`'s `width` and `height` still size the output on the
+  page. The SVG is 72 pixels to the inch. Every chart used to be drawn at
+  7 x 5 in whatever was asked, and a `width` given to `show()` or
+  `save_html()` was silently ignored, except by the static picture of a
+  chart maidr could not read. Unset, the size is still 7 x 5 in (#355).
+* In R Markdown and Quarto a chart is drawn at its chunk's `fig.width` and
+  `fig.height`, so `fig.asp`, `fig.dim`, YAML `fig_width` and `fig_height`
+  and Quarto's `fig-width` and `fig-height` set it too. `html_document`
+  and Quarto's HTML draw figures at 7 x 5 in, so their charts are drawn at
+  the size they had, and are now shown at the size of the figure (see R
+  Markdown and Quarto under Bug Fixes). A format with a figure size of its
+  own now draws its charts at it: `html_vignette` at 3 x 3 in, where a
+  Base R chart shows fewer tick labels, ioslides at 7.5 x 4.5 in, slidy at
+  8 x 6 in (#355).
+* A candlestick chart is still never drawn smaller than 12 x 6 in, and a
+  smaller size asked for is enlarged with a message naming the size used.
+  In a document that is a size the chunk sets itself, and the message is
+  among the chunk's own for a ggplot2 chart and on the console for Base
+  R's `chartSeries()`; drawn larger than the document's figure size, a
+  candlestick chart says nothing, as before (#355).
+* A size that is not one positive number is an error naming the argument,
+  and so is one over 50 in, which `ggplot2::ggsave()` refuses too: the
+  error says the size is in inches, not the pixels `maidr_output()` takes.
+  A Base R chart too small for its margins and text at a size asked for,
+  which R cannot draw at that size either ("figure margins too large"), is
+  an error naming the size and R's reason rather than an empty chart, or a
+  blank picture of a chart maidr cannot read (#355).
+* A Base R chart too small for a size no one asked for -- maidr's own
+  7 x 5 in, or in a document the figure size every chunk that sets none is
+  drawn at -- is drawn larger, with a message naming the size. It is drawn
+  on the 7 x 7 in page maidr laid every Base R chart out on before it drew
+  one at its size, as a `par(mfrow)` grid of five rows was. Where that is
+  too small too, it is drawn on the smallest larger page that leaves each
+  of its plots a sixth of an inch, 12 px, each way, each side grown in
+  whole inches only as far as it needs: 7 x 9 in for six rows, 12 x 5 in
+  for twelve columns. The picture of a chart maidr cannot read, such as a
+  grid of `persp()` plots, is drawn larger in the same way (#355).
+* The size changes how a chart is laid out and nothing a reader hears: the
+  data, titles and axis labels are the same at every size, apart from the
+  page coordinates a violin's density curve carries for its highlight. A
+  lattice chart conditioned on one variable with no `layout =` gets the
+  columns lattice gives a page of its shape, and its subplot grid, the
+  order a reader moves through its panels in, with them: two panels are
+  1 x 2 at 7 x 5 in and 2 x 1 at 5 x 8 in (#355).
+* `show(as_widget = TRUE)` no longer passes `width` and `height` on to the
+  widget as its CSS size, which it did through `...` without saying so:
+  they are the size the chart is drawn at, in inches, as everywhere in
+  `show()`. A CSS size such as `"300px"` is now an error that says so. Set
+  the widget's own size on the widget `show()` returns,
+  `widget$width <- "300px"` (#355).
+
+### R Markdown and Quarto
+
+* `library(maidr)` is all an R Markdown or Quarto document needs: every plot
+  it draws, with 'ggplot2', 'lattice' or Base R, becomes an accessible chart,
+  without `maidr_on()` in a setup chunk (#352). maidr installs its 'knitr'
+  hooks into the knit when the document loads it, or at the first chart the
+  document draws, and does so again in every render of a session, so a
+  second `rmarkdown::render()`, and `R CMD build`, which renders every
+  vignette in one process, get charts too. `maidr_on()` still works, and
+  `maidr_off()` in a chunk knits the chunks after it as they would be
+  without maidr; it lasts for the R session, so a document that turns
+  maidr off, and every document rendered after it in the session, stays
+  off until `maidr_on()`. A document rendered in a session where maidr is
+  loaded, even only its namespace, as by a package that imports it, gets
+  charts whether or not it loads maidr itself; `options(maidr.auto_show =
+  FALSE)` prevents that. maidr's startup message is no longer written into
+  a document.
+* In HTML output a chart is now part of the page, an `<svg>` in a raw HTML
+  block, where it used to be an iframe that loaded maidr.js for itself. The
+  page loads maidr.js once however many charts it has, from its `_files`
+  folder or embedded in a `self_contained` / `embed-resources` page, where a
+  document rendered offline used to carry a copy of the bundle in every
+  chart's frame. Every id of a chart is given a prefix of its own, so charts
+  sharing a page never reach into one another. This covers `html_document`
+  and the formats built on it, 'bookdown', Quarto (HTML, reveal.js,
+  dashboards and websites), 'revealjs', ioslides, slidy and
+  'flexdashboard'. Before maidr.js has loaded, and if it never does, a chart
+  is an image named by `fig.alt`, `fig.cap`, its title or its kind; once it
+  has, `fig.alt` and the caption describe it. maidr's help, settings and
+  chat open in the page at their own size, on a Bootstrap 3 page
+  (`html_document`'s default theme) as on any other, and within the window
+  in a reveal.js deck. Once a page shows a maidr chart, maidr.js also reads
+  the plain 'plotly' widgets on it, which become maidr charts with a tab
+  stop of their own, as they did on a page holding a `maidr_htmlwidget()`.
+  An HTML fragment, 'pagedown' and `.Rhtml` keep each chart in an iframe of
+  its own, as does a chart that cannot be shown inline, with a warning. In
+  EPUB and 'xaringan' output, as in PDF, Word and Markdown, the plots are
+  knitr's figures, where a document that called `maidr_on()` used to stop
+  with an error (EPUB) or show each chart's iframe as text on its slide
+  ('xaringan').
+* In HTML output 'knitr' records a chunk's figures with 'svglite' instead of
+  its default png, so the figures that stay images are vector images too.
+  Only the default is replaced: a device a chunk names, a document device
+  other than png, and the device of a cached chunk, of an animation and of
+  a chunk that crops its figures or hands them to `fig.process` are kept.
+  `options(maidr.knitr_dev = FALSE)` keeps png for every chunk, for a
+  document whose `dev: png` is a choice, which cannot be told from the
+  default; see `?"maidr-options"`. A 'flexdashboard' gets SVG figures too,
+  with no separate copy for phones.
+* A chunk can draw several charts. A ggplot2 or lattice chart printed with
+  `print()`, in a loop or a function, used to stay a static image, and the
+  Base R charts of a chunk all became its first figure. Now each chart takes
+  the place of its own figure, so `fig.cap`, `fig.alt`, `fig.keep`,
+  `fig.show`, the `fig:label-1`, `fig:label-2` labels of 'bookdown' and
+  Quarto's `@fig-` references apply to it as they apply to the figure, and
+  charts held with `fig.show = "hold"` at an `out.width` sit side by side,
+  as knitr's images do. A chart a chunk returns is one of its figures too,
+  numbered and captioned with the others, and `results = "hide"` no longer
+  drops it. A figure that is not one chart maidr can read -- two charts on
+  one page, a chart something was drawn over, a grid drawing, a chart type
+  maidr does not read -- stays knitr's image rather than risk showing the
+  wrong chart. A chunk cached with `cache = TRUE` brings its charts back;
+  one cached with `cache = 1` or `cache = 2` brings back static figures,
+  and `fig.show = "animate"` stays knitr's animation. In R Markdown and
+  bookdown a chart's caption is
+  plain text, Markdown, maths and `\@ref()` in it shown as written; a
+  bookdown text reference, `fig.cap = "(ref:label)"`, brings them in.
+* The keys of the page around a chart no longer act while the chart has the
+  focus. A chart in a frame had its keys to itself; inline, the arrow keys,
+  Space and the other shortcuts of a reveal.js deck, the gitbook format of
+  'bookdown', a Quarto website's search, an ioslides or slidy deck, a
+  'flexdashboard' storyboard and the `/` search key of a 'pkgdown' site
+  would have acted on the keys maidr reads. Tab moves into a chart and
+  Shift+Tab out of it, after which the page's keys work again. The focus
+  ring stays visible on a page whose CSS removes outlines, and in forced
+  colours.
+* From 4.15.0, which this release bundles, maidr.js itself keeps the
+  page's keys off a chart that has the focus, hands Shift+Tab from a chart
+  at the start of a slide to the slide, draws the focus ring, and paints
+  the chart rather than the page for high contrast (see Bug Fixes;
+  xability/maidr#1388, #1390). A knitted page now leaves all of that to
+  it, and carries a copy of its own only where its maidr.js may be older:
+  after a `maidr_htmlwidget(use_cdn = TRUE)` that comes before the page's
+  first chart -- whose maidr.js the page then loads instead of the bundled
+  one -- when `maidr.cdn_version` or `MAIDR_CDN_VERSION` names a release
+  before 4.15.0, or `"latest"`, which the CDN may answer with an older
+  release for up to a week.
+
+### lattice
+
+* Charts drawn by 'lattice' are now read (#333). `show()`, `save_html()`,
+  `show(as_widget = TRUE)`, `render_maidr()` in Shiny, and R Markdown and
+  Quarto take a trellis object, and printing one at the console opens it in
+  the maidr viewer, as printing a ggplot2 object does. Every lattice
+  reading is experimental: none has been through a user study, and each may
+  change without a deprecation period. 'lattice' is now in Suggests, as is
+  'latticeExtra', which only the tests use.
+* `barchart()` is emitted as a `bar` layer, as `dodged_bar` with `groups`,
+  and as `stacked_bar` with `stack = TRUE`, the default for a table or a
+  matrix; `histogram()` as `hist`; `bwplot()` as `box`; `levelplot()` as
+  `heat`; and `contourplot()` and `levelplot(contour = TRUE)` as
+  `contour`. `xyplot()` is read by its `type`: its points as `point`, one
+  layer per group, named after it; `"l"` as `line` and `"s"` or `"S"` as
+  `step`, one series per group; `"h"` as `lollipop`; and `"r"`,
+  `"smooth"` and `"spline"` as a `smooth` curve. `densityplot()` is read
+  as `smooth`, one curve per group; `dotplot()` as `dot`, or as points
+  when a level holds several values; and `stripplot()`, `qqmath()` and
+  `qq()` as `point`, with the lines, spikes, fits and averages their
+  `type` adds read as `xyplot()`'s are -- save a fit over a factor axis,
+  below -- and a line through the levels of a horizontal dot or strip plot
+  read level by level, as its vertical transpose is. A `histogram()` of a
+  factor, one bar per level, is read as a `bar` layer named by its levels.
+  `xyplot()` of a time series is read as a `line`, in a panel per series
+  or superposed, its values named after the series rather than lattice's
+  own `x`. Every layer names the marks it reads, so each point, bar, bin,
+  dot and spike, each box, each heat map cell and each line, curve and
+  contour is highlighted as it is read.
+* The groups of a line, step or smooth layer that share no x value -- the
+  densities of a grouped `densityplot()`, say -- are read as a layer each,
+  named after the group, which Page Up and Page Down reach. Kept together,
+  only the first could be reached: the frontend moves Up and Down only
+  between series that meet at the x being read. Where a panel holds layers
+  of more than one kind, a group's layers also say what they are, as in
+  "4 (point)" and "4 (line)", and two curves of one kind say which curve
+  each is: "4 (line)" and "4 (average)", "4 (loess)" and "4 (spline)", or
+  "line" and "average" where the groups are read together.
+* A conditioned chart (`y ~ x | g`) is read one panel at a time, each
+  panel a subplot titled by its strip and laid out as lattice lays the
+  panels out; a strip made by `strip.custom()` -- its `factor.levels`, and
+  the variable's name where `strip.names = TRUE` draws it -- and an
+  `auto.key`'s `text` name the panels and groups as they show them. A chart
+  laid out over several pages is read from its first page -- or the page a
+  `packet.panel` picks -- with a warning that names `layout =` as the way to
+  fit every panel on one, and so is its image when it cannot be read.
+  `main` is the chart's title and `sub` its subtitle, and an axis is named
+  by `xlab` or `ylab`, or by the variable lattice would name it after.
+* A chart the reading does not cover is shown as a static image rather
+  than read wrongly: `cloud()`, `wireframe()`, `splom()`,
+  `parallelplot()`, a panel function of the user's own or one such as
+  `panel.violin`, `levelplot(useRaster = TRUE)`, latticeExtra layers and
+  compositions (`+ layer()`, `c()`, `doubleYScale()`), a fit
+  (`type = "r"`, `"smooth"` or `"spline"`) over a factor axis, which
+  lattice draws between the levels, where the axis names nothing, and a
+  panel that fails to draw. Printed at the console, such a chart is drawn
+  by lattice as before.
+* Printing goes through lattice's own `print.function` option, which
+  maidr sets once 'lattice' is loaded and `maidr_off()` restores. A print
+  that shares its page with other charts (`split`, `position`,
+  `more = TRUE`, `newpage = FALSE`, given to `print()` or carried in the
+  chart's `plot.args`), a print into a file device such as
+  `pdf()` or `png()`, a print inside Shiny, and `plot(p)` are drawn by
+  lattice as before. A chart lattice draws at the
+  console while a Base R chart waits for `show()` goes on a screen, with
+  the theme set by `trellis.par.set()`, not onto the hidden device maidr
+  records that chart on. In R Markdown and Quarto a chart the chunk returns
+  and one it draws with `print(p)` are both made accessible, each in place
+  of its own figure. `options(maidr.lattice = FALSE)` leaves lattice
+  printing alone, and setting it back to `TRUE` takes effect at the next
+  print; see `?"maidr-options"`. Saving, showing or knitting a chart leaves
+  lattice's own record of the chart it drew last -- the one
+  `trellis.focus()` and `trellis.last.object()` act on -- as it was.
+
+* An `xyplot(precision ~ recall, type = "l")` -- or one whose axes are
+  otherwise titled `Recall` and `Precision` -- of values that are all
+  fractions of one is emitted as a `pr_curve` layer, one curve per group,
+  as a ggplot2 line of `recall` against `precision` is: a reader hears each
+  point against the curve's average precision and the best-F1 point in the
+  description, where a line said the rates and nothing else. Any other
+  line keeps its reading. Needs maidr.js 4.14.0 or later, which this
+  release bundles.
+* A grouped point layer is named as the key names its group: the entry,
+  after the key's title when the key draws one. `xyplot(mpg ~ wt, groups =
+  factor(cyl), auto.key = list(title = "Cylinders"))` reads "Cylinders 6"
+  where "6" said nothing of what was counted; a key with no title, as
+  `auto.key = TRUE` draws, names a layer by its entry alone, as before
+  (#413).
+* A `levelplot()` whose `ylim` or `xlim` is given high to low, which
+  lattice draws reversed, is read in the order it is drawn: its top row
+  first and its columns left to right. It was read in the order of the
+  values, so the up arrow moved down a reversed y axis (#463).
+
+### pheatmap
+
+* The clustered heat map `pheatmap::pheatmap()` draws is now read,
+  experimentally (#376). `show()`, `save_html()`, `show(as_widget = TRUE)`
+  and `render_maidr()` take the object it returns, and emit one `heat`
+  layer in the order the trees put the rows and columns in, named by the
+  labels drawn, each cell highlighted as it is reached. 'pheatmap' is in
+  Suggests.
+* `pheatmap()` returns its trees and its drawing, not its matrix, so
+  `library(maidr)` masks it with `maidr::pheatmap()`, which draws exactly
+  what it draws and keeps the matrix with the result. Its cells are then
+  announced exactly, as drawn: with `scale = "row"` or `"column"` the
+  scaled values the legend shows, computed as pheatmap computes them, and
+  with `kmeans_k` the cluster centres. A cell drawn in `na_col` is a hole.
+  Attach 'pheatmap' before maidr, or call `maidr::pheatmap()`; attached
+  after it, 'pheatmap' masks the wrapper, and maidr says so.
+* A chart drawn by `pheatmap::pheatmap()` itself is read from what it
+  shows: the numbers printed in its cells with `display_numbers`, or else
+  the middle of the legend band each colour stands for, to within a band
+  -- a hundredth of the range with the default colours. Neither is exact,
+  and the layer's title and a message say which was used. Printed numbers
+  are used only when they are the values the colours were drawn from, not,
+  say, p-values printed over them. A chart with neither, nor a legend with
+  numbers (`legend = FALSE`), falls back to an image.
+* Each dendrogram a pheatmap draws is read as a `tree` layer of its own,
+  experimentally (#383), placed where it is drawn: the row tree left of the
+  heat map, the column tree above it. Up and down move between a cluster
+  and its two halves, left and right between the halves, in the order they
+  are drawn. A leaf is the row or column the heat layer names it, and a
+  cluster is announced by the first and last of them it spans and the
+  height it merged at, "d to e (height 2.99)". With `kmeans_k` the row tree
+  is the one drawn over the cluster centres; a side not clustered, or drawn
+  with `treeheight_row = 0` or `treeheight_col = 0`, has none.
+* Each node of a pheatmap dendrogram is highlighted as it is reached, a
+  dot on the apex of a cluster's link or the tip of a leaf (#389).
+  pheatmap draws one link per merge and nothing at a leaf, so maidr draws
+  an unseen mark at each node, which changes nothing in the picture, and
+  checks each against the links pheatmap drew, cut by `cutree_rows` or
+  `cutree_cols` or not; a tree whose links are not where it expects them
+  is announced without a highlight rather than highlighted beside them.
+* Each variable of a pheatmap's `annotation_col` and `annotation_row` is
+  read as a layer of its own in the heat map's subplot, after the heat
+  layer, experimentally (#393): the column tracks, then the row tracks,
+  each in its data frame's column order, named by its column name. Every
+  track is one row of cells, one per column or row of the heat layer in
+  the trees' order, named as the heat layer names them, so Page Up and
+  Page Down move from a cell to its column's annotation and back. A
+  numeric track is a `heat` row of its values; a categorical one a `step`
+  series announcing each cell's level, numbered in the order of
+  `annotation_colors` or else of the factor's levels. A value with no
+  drawn colour is a hole. Each cell is highlighted as it is reached.
+  `maidr::pheatmap()` keeps the annotation data frames and
+  `annotation_colors`, and each track is read from them exactly, matched to
+  the rows and columns as pheatmap matches them -- with `kmeans_k`, the
+  centres by cluster number -- once its drawn colours are checked against
+  them. Drawn by `pheatmap::pheatmap()` itself, a categorical track is read
+  from the levels and colours of the annotation legend, which is exact; a
+  numeric one, whose legend shows a ramp and its range, and any track with
+  no legend, is left out, and a message names it.
+
+### ComplexHeatmap
+
+* Heat maps drawn by the Bioconductor package 'ComplexHeatmap' are now
+  read, experimentally (#381). `show()`, `save_html()`,
+  `show(as_widget = TRUE)` and `render_maidr()` take a `Heatmap`, or a
+  `HeatmapList` -- what `draw()` returns, annotations and all -- and emit
+  a `heat` layer per heat map whose cells are the heat map's own matrix,
+  exactly, in the order drawn: clustered, reordered, split by `row_split`,
+  `row_km`, `column_split` or `column_km`. A missing value is a hole. The
+  rows and columns are named by the labels drawn, or with the names hidden
+  by the matrix's dimnames, and each cell is highlighted as it is reached.
+  'ComplexHeatmap' is in Suggests.
+* The object is drawn once with `ComplexHeatmap::draw()`, and the chart
+  and its reading come from that one drawing. An undrawn `Heatmap` with
+  `row_km` or `column_km` is clustered afresh on every draw; pass what
+  `draw()` returned to read the chart that was shown.
+* The slices of a split heat map are read as one grid, side by side in the
+  order drawn: the gaps between them are not cells, and moving past the
+  last row or column of a slice reaches the first of the next.
+* A body drawn as an image (`use_raster = TRUE`, which 'ComplexHeatmap'
+  picks itself above 2000 rows or columns) is read but not highlighted,
+  and a message says so; `use_raster = FALSE` highlights it.
+* A list of several heat maps, `ht1 + ht2` or `ht1 %v% ht2`, is read too:
+  each heat map is a `heat` layer of its own, from its own matrix, exactly,
+  with its own labels, in the order the list shares -- the main heat map's
+  rows in a horizontal list, its columns in a vertical one -- and each in
+  a subplot of its own, so a reader moves from one heat map to the next as
+  between panels. A horizontal list is one row of subplots, left to right;
+  a vertical list is one column, which a reader starts at the bottom of,
+  as with pheatmap's trees. Each heat map's cells are highlighted, its
+  title is its own column title, and its rows' title the one drawn for
+  them (#391).
+* A heat map of categories (a character matrix) in a list with a numeric
+  one is left out, with a message naming it; alone, or in a list with no
+  numeric heat map, it falls back to an image. Legends, and annotations
+  other than simple tracks (below), are drawn and not read.
+* Each dendrogram a ComplexHeatmap draws is read as a `tree` layer,
+  experimentally (#390), from the same drawing, and placed where it is
+  drawn: the row tree beside the heat map, left or right, the column tree
+  above or below it. Its nodes are named as a pheatmap's are: a leaf by
+  the row or column the heat layer names it, a cluster by the first and
+  last of them it spans and the height it merged at. A split side whose
+  slices are clustered (`cluster_row_slices = TRUE`, the default) is one
+  tree, each slice's dendrogram joined under the one drawn over the
+  slices, whose clusters are named by the height the slices merged at
+  rather than the height they are drawn at; with
+  `cluster_row_slices = FALSE` each slice's dendrogram is a tree of its
+  own, a layer of the same subplot, titled by its slice. A side not
+  clustered or drawn with `show_row_dend = FALSE` or
+  `show_column_dend = FALSE` has none. The dendrogram is drawn as lines
+  with nothing to mark a node, so its nodes are announced but not
+  highlighted. In a list the dendrograms are those drawn: a horizontal
+  list's rows share one row tree, from the main heat map, beside the heat
+  map that draws it, and each heat map has its own column tree above or
+  below it; a vertical list the reverse. The dendrograms of a heat map of
+  categories left out of a list are not read.
+* Simple annotation tracks are read, each as a layer of its heat map's
+  subplot after its `heat` layer, named by the annotation (#392): those
+  `HeatmapAnnotation(df = ...)`, `rowAnnotation(df = ...)`, a bare vector
+  or `anno_simple()` makes, given as `top_annotation`,
+  `bottom_annotation`, `left_annotation` or `right_annotation`, or added
+  to a list with `+` or `%v%`, where an annotation is read with the heat
+  map before it, or the first after it when none is. Each is one row of
+  cells, a column track's in the heat layer's column order and labelled
+  as its columns, so Page Up and Page Down between the heat layer and a
+  column track keep the column; a row track's top row first. A track
+  with a continuous colour scale is a one-row `heat` layer of its values,
+  exactly; a track of discrete colours is a `step` layer whose points
+  announce the level (`label`), with `y` the level's place among the
+  colour mapping's levels. A missing value is a hole. Each cell is
+  highlighted, unless the track draws one rect for a run of cells (a
+  discrete `anno_simple()` given a `gp` without `col`) or shares its name
+  with another track of the same heat map. Other annotations
+  (`anno_barplot()`, `anno_points()`, `anno_text()`, `anno_simple()` of a
+  matrix, ...) are drawn and not read, and a message (class
+  `maidr_complexheatmap_annotation`) names them.
+
+### webR
+
+* `show()` works under webR, where it used to stop at `utils::browseURL()`.
+  The chart is added to the page the R session runs in, as an iframe in the
+  element with id `maidr-output`, or at the end of `<body>` when there is
+  none; the frame is sized to the chart and Shift+Tab leaves it, as from
+  any other maidr frame. A page can take the document itself by defining
+  `globalThis.maidrWebRShow(html)`, and R code can by setting
+  `options(maidr.webr_display = function(html) ...)`; either is used
+  instead of the iframe. R runs in a web worker, so reaching the page
+  needs webR's `SharedArrayBuffer` or service worker channel, and a page
+  that allows `unsafe-eval`. Where the page cannot be reached, `show()`
+  says why and saves the document to a temporary file; take it from R with
+  the option instead, which works over every channel. webR's own repository
+  carries an older maidr until a CRAN release containing this is picked up
+  by it; install the development version from r-universe
+  (`xability.r-universe.dev`), which builds it for webR, or build it with
+  `rwasm::add_pkg()`. See `vignette("webr")`. A
+  new CI job builds maidr for webR and, in a browser, installs it from that
+  build and calls `show()`.
+  A ggplot2 bar chart, a faceted scatter plot, a patchwork, lattice
+  `xyplot()` and `barchart()`, and Base R `barplot()`, `plot()`, `boxplot()`
+  and a two-panel layout each become a document in webR that a keyboard
+  reads in the page; the ggplot2 bar chart has been through the whole path
+  in a browser. A plotly, highcharter or echarts4r widget given to `show()` is
+  made accessible with `maidr_htmlwidget()` and shown the same way; its
+  document carries the chart library, three to six megabytes. A plotly
+  bar chart has been through the whole path in a browser. `show(as_widget =
+  TRUE)` and the Shiny functions have not been tried.
+* Under webR, maidr loads xml2 as it loads. webR's builds of xml2 and
+  systemfonts each carry a libxml2, and since xml2 was rebuilt on
+  2026-10-12 an xml2 loaded after systemfonts (which svglite loads when a
+  chart is drawn) ran against the other copy: parsing the chart's SVG
+  aborted R's worker, and `show()` never returned. With systemfonts already
+  loaded when maidr loads, maidr warns and says to load maidr first in a
+  new session (#380).
+
+### Base R
+
+* Added directed graph support: igraph's own `plot()` of a directed graph is
+  emitted as a `directed_graph` layer, so a reader walks the graph node by
+  node and hears what feeds each node and what it feeds, with that node's
+  circle outlined. The nodes and edges are read from the igraph object, and
+  each vertex's own attributes are announced with it. It used to be emitted
+  as a scatter with no points in it; an undirected graph, or one whose
+  vertices are not all circles, is now shown as a picture instead. Needs
+  maidr.js 4.14.0 or later, which this release bundles.
+* A `plot(recall, precision, type = "l")` or `type = "s"` -- or any line or
+  staircase whose axes are titled `Recall` and `Precision` -- of values
+  that are all fractions of one is emitted as a `pr_curve` layer, as a
+  ggplot2 line of `recall` against `precision` is, rather than a line or a
+  step. An `abline()` drawn over it, such as the chance level, stays a
+  line. Needs maidr.js 4.14.0 or later, which this release bundles.
+* `plot()` of a ROCR `performance` object is read from the object. ROCR's
+  plot method draws its curve from inside ROCR's namespace, where maidr
+  records nothing, so the chart used to be emitted as a scatter with no
+  points in it. A precision-recall curve,
+  `plot(performance(pred, "prec", "rec"))`, which ROCR titles `Recall` and
+  `Precision`, is now a `pr_curve` layer, each point announced with the
+  cutoff it was scored at, from the object's `alpha.values`; any other
+  measure ROCR plots, a ROC curve's rates among them, is a line. A
+  cross-validated object of several runs is one curve per run. A plot drawn
+  with `avg`, `colorize = TRUE`, `downsampling`, `add = TRUE` or a `type`
+  other than `"l"` is shown as a picture. ROCR exports an S4 generic for
+  `plot()`, so attached after maidr it masks maidr's `plot()` and no bare
+  `plot()` call is recorded at all: attach ROCR before maidr, or call
+  `maidr::plot()`. maidr now says so when ROCR is attached after it, and
+  in the "No Base R plots detected" error.
+* `plot()` of a survival `survfit` object, a Kaplan-Meier curve, is emitted
+  as a `survival` layer read from the object: one curve per stratum, each
+  time announced with its survival estimate, the times a subject was
+  censored marked so a reader can step between them, and the confidence
+  band as each point's `yMin` and `yMax` when the plot draws it. survival's
+  plot method draws from inside its own namespace, so the chart used to be
+  emitted as a scatter with no points in it. `xscale`, `yscale`, `xmax` and
+  `xlim` are read as the plot draws them; a plot drawn with `fun`,
+  `cumhaz`, `conf.times` or `conf.int = "only"`, or of a multi-state fit,
+  is shown as a picture. Needs maidr.js 4.14.0 or later, which this release
+  bundles (#375).
+* A `wordcloud::wordcloud()` chart highlights the word being read: as the
+  arrow keys move, the word announced is recoloured in the reader's
+  highlight colour. Each term is matched to the text R drew it as by its
+  label, so the layout's random order does not matter. A cloud with a term
+  `wordcloud()` could not fit on the page is read without a highlight
+  rather than with highlights on the wrong words (#356).
+
+### Monarch tactile display
+
+* A chart's frame now delegates WebHID as well as Web Bluetooth and Web
+  Serial (`allow="bluetooth; serial; hid"`), so a Monarch in its Braille
+  Terminal can draw an R chart inside a cross-origin frame, as a Dot Pad
+  already could. Drawing on a Monarch also needs a maidr build that supports
+  it.
+
+### ggplot2
+
+* Added Kaplan-Meier survival curve support [experimental]:
+  `maidr_survival()` draws a `survfit` object's curves -- `ggplot() +
+  maidr_survival(fit)`, from the origin `plot()` of the fit starts at -- or
+  curves from data, with `censored`, `ymin` and `ymax` aesthetics, and with
+  `conf.int = TRUE` the stepped confidence band beneath them and a mark at
+  each censored time. A declared layer is emitted as a `survival` layer:
+  one curve per stratum, each time announced with its survival estimate
+  and, when the band is drawn, its interval, and the censored times marked
+  so a reader can step between them. A `survminer::ggsurvplot()` figure
+  handed to `show()` or `save_html()` is redrawn as one such layer from the
+  data it carries; its risk table is left out, with a message, and a figure
+  of `fun = "event"` or `"cumhaz"` keeps the step reading. A `geom_step()`
+  keeps its step reading (#382).
+* Added volcano and Manhattan plot support [experimental]: `maidr_volcano()`
+  and `maidr_manhattan()` are `geom_point()` with the significance threshold
+  the chart is read against -- required, since a guessed line would put
+  every point on the wrong side of it -- and `label` and `region` aesthetics
+  for each point's gene or SNP and its group or chromosome. A declared layer
+  is emitted as a `volcano` or `manhattan` layer, so a reader hears how many
+  points clear the threshold, steps through only those with the rotor, and
+  hears each point's name and chromosome. `maidr_volcano()` also takes an
+  `effect` cutoff on the magnitude of x, and both take `direction = "below"`
+  for a raw p value axis. An undeclared `geom_point()` keeps its scatter
+  reading (#374).
+* Added precision-recall curve support: a precision-recall curve is emitted
+  as a `pr_curve` layer, one curve per classifier, so a reader hears each
+  point's recall and precision, its threshold and how far its precision sits
+  above the share of positives, and the average precision of each curve and
+  the point with the best F1 score in the description. `maidr_pr_curve()`
+  declares one -- it is `geom_path()` with a `threshold` aesthetic and
+  `prevalence` and `ap` arguments -- and `autoplot()` of a
+  `yardstick::pr_curve()` is read as it stands, by the `recall` and
+  `precision` it maps. The trace needs maidr.js 4.14.0 or later, which this
+  release bundles; an older bundle keeps the line reading these charts had.
+* Added percentile band support: ggdist's `stat_lineribbon()`, and a
+  `geom_lineribbon()` of a `median_qi()` summary, are emitted as a
+  `percentile_band` layer, so a reader enters each x on the median and walks
+  up and down through the quantiles, each announced with the band it bounds
+  ("Middle 80% is 0.4 to 1.61"), and each band is outlined as it is read.
+  The chart used to fall back to a static image, since ggdist's geom was not
+  read at all. Only a median with quantile intervals is read this way -- a
+  ribbon of width `w` spans the quantiles `(1 - w) / 2` and `(1 + w) / 2` --
+  so a mean, a highest-density interval or several series in one layer keep
+  the reading they had. Needs maidr.js 4.14.0 or later, which this release
+  bundles.
+* A `stat_summary(geom = "ribbon", fun.data = median_hilow)` band is now
+  read as a `percentile_band` layer too: the stat computes the quantiles
+  `(1 - w) / 2` and `(1 + w) / 2` around the median, `w` being
+  `fun.args$conf.int` (0.95 unless set), so a reader enters each x on the
+  median and hears the band as the share it covers ("Middle 50% is ...")
+  where it used to hear two bare bounds of an error bar. A `stat_summary()`
+  line of the median (`fun = median`, or `fun.data = median_hilow`) drawn
+  on the same rows is read as the band's median and outlined with it,
+  rather than a second line. Any other summary, a ribbon of several series
+  or a flipped one, and a median line that sits on more than one band, keep
+  the reading they had. A `median_hilow` point range or error bar stays an
+  error bar: the band trace outlines one shape across every x, not one per
+  x. Needs maidr.js 4.14.0 or later, which this release bundles.
+* On the median of a percentile band, maidr.js 5.1.0, which this release
+  bundles, names the innermost band when no band is within a point of one
+  standard deviation either side (68.27%). So ggdist's default 50%, 80% and
+  95% bands read "Middle 50%" beside the median: the band drawn around it
+  and the first one Up or Down reaches, where 5.0.0 read "Middle 80%". A
+  fan drawn in sigmas still names its 68% band (xability/maidr#1889).
+* Added directed graph support: a `ggraph::ggraph()` drawing of a directed
+  graph is emitted as a `directed_graph` layer, so a reader walks the graph
+  node by node and hears what feeds each node, what it feeds, and where the
+  graph branches and merges, with that node's point outlined. The nodes and
+  edges are read from the igraph object ggraph laid out, and each node's own
+  attributes are announced with it. The chart used to fall back to a static
+  image, since ggraph's edge geoms were not read. An undirected graph keeps
+  the reading it had. Needs maidr.js 4.14.0 or later, which this release
+  bundles.
+
+### plotly, highcharter and echarts4r widgets
+
+* `maidr_htmlwidget()` takes `percentile_bands`, which declares the fan
+  charts an echarts4r chart draws -- a median `e_line()` and, for each band,
+  an `e_area()` of its width stacked on an invisible line at its lower edge
+  -- naming the median's series, each band's filled series and the quantiles
+  of its edges. MAIDR then reads the fan as one `percentile_band` layer, as
+  it reads ggdist's lineribbon: a reader enters each x on the median and
+  walks through the quantiles, and each band is outlined as it is read.
+  ECharts carries nothing that says which quantiles a band's edges are, so
+  without the declaration the series stay a line and two areas. The levels
+  are checked in R, with the rules maidr.js applies -- fractions, every
+  `lower` below 0.5 and every `upper` above it, the bands nested -- and a
+  series name the chart does not have is a warning. It is passed to the
+  ECharts adapter's `percentileBands` option, which maidr.js reads from
+  4.15.0, the version bundled with this release. A widget with
+  `use_cdn = TRUE` whose `maidr.cdn_version` pins an older maidr.js has the
+  option checked, then ignored with a warning. Draw the fan over a category
+  x axis: over a numeric one ECharts stacks the series on the x values, and
+  draws no band.
+* `maidr_htmlwidget()` takes `hover_mode`, which it hands to a highcharter
+  or echarts4r widget's bind hook to write into the chart the adapter
+  reads, as `show()` writes it (below). A plotly widget, which the MAIDR
+  core reads by itself, takes none: `hover_mode` is an error for one, and
+  `maidr.hover_mode` is not applied to it.
+
+### Hover mode
+
+* `show()`, `save_html()`, `render_maidr()` and `maidr_htmlwidget()` take
+  `hover_mode`, the chart's starting value for the reader's Hover Mode
+  setting: `"pointermove"` (hovering moves the reader's position and its
+  highlight, maidr.js's default), `"click"` (only a click moves it) or
+  `"off"` (the pointer is ignored, and only the keyboard moves the reader).
+  It is written as `hoverMode` at the top of the chart's schema
+  (xability/maidr#1382). A reader who has changed the setting keeps theirs.
+  `NULL`, the default, writes nothing. Anything else is an error naming the
+  three.
+* `options(maidr.hover_mode = )` sets it for every chart that sets none,
+  the charts of an R Markdown or Quarto document and those printed at the
+  console included.
+* maidr.js reads it from 4.15.0, the version bundled with this release.
+  An older maidr.js, which `maidr.cdn_version` can pin, ignores it.
+
+## Enhancements
+
+* Updated the bundled MAIDR.js from 4.11.0 to 5.1.0.
+
+## Performance
+
+* The SVG export, the maidr-data payload and the ggplot2 heatmap grid now
+  do their per-shape and per-point work in C++ through 'Rcpp', which is
+  added to Imports and LinkingTo; the package now has compiled code. The
+  output is byte for byte what it was. Measured with `save_html()`: a
+  300 x 300 `geom_tile()` heatmap went from 65 s to 5.6 s -- its cells
+  were found by scanning every source row for every tile -- a 100 x 100
+  one from 2.2 s to 0.7 s, a 50,000-point `geom_line()` from 2.7 s to
+  1.2 s, a 50,000-point `geom_point()` from 4.4 s to 3.5 s, and a
+  2,000-bar `geom_col()` from 3.5 s to 1.9 s (#343).
+
+## Bug Fixes
+
+* With svglite 2.3.0, a chart's text is laid out again in the fonts its SVG
+  names. svglite 2.3.0 measures R's "sans", "serif" and "mono" as the
+  system's own generic families, DejaVu Sans, Serif and Sans Mono on
+  Ubuntu, where up to 2.2.2 it measured them as Arial, Times and Courier,
+  found as the closest family installed (Liberation Sans, Serif and Mono on
+  a Linux with them). maidr's SVG names Helvetica and Arial for "sans", and
+  lays a Base R chart out on `pdf()`, which measures text as Helvetica, so
+  a ggplot2 or lattice chart was laid out for wider text than the browser
+  draws: "4 cyl" at 12 px is 28.5 px wide in DejaVu Sans and 24.7 px in
+  Arial. maidr's page now gives svglite the families it measured with up to
+  2.2.2, so a chart is laid out as it was with either version. maidr now
+  imports 'systemfonts', which svglite already imports, to find them.
+
+### R Markdown and Quarto
+
+* A chart in a report opened from disk can reach a tactile display. Its
+  frame carried `allow="bluetooth; serial; hid"`, and a feature named with
+  no origins goes only to the frame's own, which on a `file:` page is
+  opaque and matches nothing, so Web Bluetooth, Web Serial and WebHID were
+  all denied and both connect buttons in Braille & Tactile settings were
+  greyed out. The same file served over HTTP worked. Each feature now names
+  both origins (`allow="bluetooth 'self' 'src'; serial 'self' 'src'; hid
+  'self' 'src'"`), in the frames `create_knitr_iframe()`, `maidr_widget()`
+  and webR's `show()` make; a served page is unchanged, and a page on
+  another origin still delegates only what it was given (#373).
+* A Quarto document holding a chart made with `maidr_htmlwidget()` renders
+  again. Quarto copies every dependency of a page from disk, and stopped
+  with "Dependency maidr-locale-config 1.0.0 is not disk-based", or the same
+  of `maidr-dotpad-config` when a DotPad SDK location is set. The two
+  dependencies, which only write to the page's `<head>`, now name the
+  bundle's directory without declaring any file in it (#352).
+* A Base R chart in an R Markdown or Quarto document is read from the
+  chunk's own graphics device. maidr read whichever device was current when
+  'knitr' wrote the figure, which is the chunk's only when no other device
+  is open: with a `pdf()` left open, or the IDE's screen when the document
+  is rendered from the console, a chunk's Base R chart came out as a static
+  image, and a chart drawn at the console and never shown could be shown in
+  place of the figure of a chunk that drew no Base R chart (#352).
+* In Markdown output (`github_document`, `md_document`, a plain
+  `knitr::knit()` of an `.Rmd`) a chart is drawn by its library as one of
+  knitr's figures. It used to be an iframe, which GitHub drops, and online
+  'rmarkdown' stopped the render, refusing the HTML dependency the frame
+  brought ("Functions that produce HTML output found in document targeting
+  ...") (#352).
+* maidr's dialogs, opened from a chart a knitted page shows inline (new in
+  this version, above), are enlarged only by as much as maidr.js left their
+  text short of the size it has on a page that leaves its root font size
+  alone, which follows the reader's default font size. On a page whose root
+  is smaller -- `html_document`'s default theme, the gitbook format of
+  'bookdown', 'flexdashboard' -- they were zoomed by 16px divided by the
+  root's size (1.6 on a 10px root), whatever size maidr.js had given their
+  text and whatever the reader's default, so a maidr.js that sizes its
+  dialogs for such a page itself would have shown 22.4px body text under a
+  20px title. maidr.js sizes its dialogs for such a page itself from 4.14.0
+  (xability/maidr#1360): with the bundled maidr.js 4.15.0, their body text
+  is 14px under a 20px title at a browser's default font size (#354).
+* High contrast, turned on in a chart a knitted page shows inline (new in
+  this version, above), paints the chart, as it painted the chart's frame,
+  and leaves the page around it in its own colours. maidr.js before 4.15.0
+  painted the page's body for high contrast, which inline is the whole page,
+  so the whole page turned black; the bundled 4.15.0 paints the chart itself
+  (xability/maidr#1388). A chart made with `maidr_htmlwidget()` on such a
+  page, which maidr binds in the page itself, is painted in place of the
+  page as well, and the page keeps its colours when the reader tabs from one
+  kind of chart to the other (#368).
+* Escape pressed in such a chart in a card of a Quarto dashboard shown full
+  screen closes maidr's own modes, its help and its braille and review
+  modes among them, and leaves the card full screen. The card listens for
+  Escape on the whole page, so the key that closed maidr's help also took
+  the card out of full screen. Pressed anywhere else, Escape still does
+  (#368).
+* In a slide deck -- reveal.js, from Quarto or 'revealjs', ioslides or
+  slidy -- Shift+Tab from such a chart that nothing on the page comes
+  before, as on a slide whose first tab stop it is, puts the focus on the
+  slide, where the deck's keys work, rather than on the browser's own
+  controls, where they do not. Elsewhere Shift+Tab is left to the browser.
+  In a reveal.js deck with its search plugin, as every Quarto deck has,
+  Ctrl+Shift+F (Cmd+Shift+F on a Mac) pressed in a chart no longer opens
+  the deck's search, nor does Ctrl+F with Caps Lock on, which the plugin
+  opens on too; on any other page the key is left to maidr, for a reader
+  who gives it to one of maidr's commands (#368).
+* Such a chart in a Quarto figure is centred, as Quarto centres its
+  figures unless `fig-align` says otherwise; it stood at the figure's left.
+  maidr's review field, 50 characters wide, and its braille field, as wide
+  as the reader's braille display, keep to the chart's width in a column
+  narrower than they are, as on a phone, where they ran past it and the
+  page scrolled sideways (#368).
+* maidr's dialogs, opened from such a chart on a slide of a Quarto deck,
+  stay within the window. Quarto's reveal.js 5 scales its slides up with a
+  transform on a large window, and scales the dialogs with them: maidr's
+  help ran off the top and bottom of the window. Their text, captions,
+  headings and lists keep the sizes maidr gives them whatever the deck's
+  rules for its own text (#368).
+* A reveal.js deck, Quarto's among them, no longer reads such a chart's tick
+  labels and axis titles aloud when it shows the chart's slide. reveal.js
+  reads a slide's text when it is shown, all but what is hidden, and the
+  chart's drawing, which maidr names as a whole once it has loaded, was not
+  hidden (#368).
+* `/` pressed in braille mode in such a chart resets the autoplay speed.
+  The script that keeps a 'pkgdown' site's search key from maidr's fields
+  kept it from maidr's braille field too, on every page, so the key did
+  nothing there. It now acts only on a page with pkgdown's search box, and
+  leaves maidr's braille and review fields alone (#368).
+* In a Quarto dashboard, each chunk whose output is such a chart is a card
+  of its own, with the chunk's `title`, `padding`, `expandable` and `fill`,
+  as a chunk whose output is a static figure is. The chart was written
+  outside the `.cell-output-display` div Quarto writes each figure in, and
+  the dashboard makes no card of a cell whose output is only raw HTML: it
+  gathered such chunks, one after another, into one card with the first
+  one's title and options, and the others' titles were lost. On any Quarto
+  page such a chart is now in that div, as Quarto's own figures are (but
+  in an `output: asis` chunk, as theirs are not), so `column: margin` puts
+  the chart in the margin, and no longer its code with it (#369).
+* Such a chart with `fig.alt` or a caption keeps the description maidr.js
+  gives it. The page described the chart by its alt text and caption alone,
+  in place of whatever maidr.js had described it by. From maidr.js 4.15.0,
+  the version bundled with this release, which describes every chart by
+  its keyboard instructions before the reader enters it
+  (xability/maidr#1384), that would have kept the instructions from a
+  reader until they entered the chart. The alt text and caption are still
+  read first, then maidr's instructions (#370).
+* Such a chart is shown at the size of the figure it stands for, as knitr
+  shows the chunk's figure: `fig.width` times `dpi` over `fig.retina`
+  pixels wide, which is 96 pixels to the inch in R Markdown's and Quarto's
+  HTML, so `dpi` and Quarto's `fig-dpi` change it as they change a figure.
+  It was shown at 72 pixels to the inch whatever the `dpi`, three quarters
+  of the size of the figure it replaced. In a chunk whose figures are svg
+  files it is the size the device's file is: 96 pixels to the inch for
+  'svglite', 72 for R's `svg()` with Cairo 1.18, as Quarto's `fig-format:
+  svg` draws. The chart is drawn on the same canvas as before, which its
+  `viewBox` keeps, and maidr reads out the same; `show()`, `save_html()`
+  and the widgets still show a chart at 72 pixels to the inch. A chunk
+  given `dpi = 72` shows its chart at the size it had before.
+* `out.width` makes such a chart as wide as it says, wider than its own
+  size too, as it makes an image: the chart shrank to an `out.width` but
+  never grew to one, so `out-width: 100%` left a small chart small.
+  `out.height`, which was not read, sets its height, and the chart keeps
+  its shape where an image is stretched to it. A chart given an
+  `out.width` is aligned by `fig.align`, and a chart in a Quarto `fig-`
+  figure by the chunk's `fig-align`, which Quarto keeps from the figure;
+  the first stood at the left, the second in the middle. A chart Quarto
+  captions outside a `fig-` figure is centred, with its caption at the
+  start of the column, as Quarto shows such a figure. In a Quarto `layout`
+  a percentage `out-width` is the cell's, which the chart fills, and
+  `column: screen` and its kin stretch a chart across the screen, as
+  Quarto does both for an image. A chart still shrinks to a column
+  narrower than itself, keeping its shape, even where Quarto's
+  `fig-responsive: false` keeps an image from shrinking, so that a reader
+  on a phone or with the page magnified need not scroll sideways through
+  it.
+* In a Quarto reveal.js deck, a chart alone on a slide is stretched to the
+  room left on the slide, as Quarto stretches a lone figure, less the room
+  maidr's instructions, or a line of its text and its braille field, take
+  below it, so that they stay on the slide; it stayed at its own size. The
+  instructions are measured from the chart's description, which holds them
+  from maidr.js 4.15.0 on: measured from its name, which from then on holds
+  the chart's title and type alone, they ran past the slide's foot. A
+  slide marked `.nostretch`, a deck whose front matter turns `auto-stretch`
+  off (a project's `_quarto.yml` is not read), a chart given an
+  `out-height`, one in columns, a panel or a fragment, and reveal.js's
+  scroll view on a phone leave a chart at its size, as they leave an
+  image; a div marked `.r-stretch` around the chunk stretches it. A chart
+  is kept within 95% of its box, as reveal.js keeps an image, and the text
+  maidr shows below it no longer takes a slide paragraph's margins. An
+  ioslides chart, which the larger size above made as large as its slide,
+  is made smaller where it would leave maidr's instructions and braille
+  field below the slide, which ioslides cuts off.
+* In a Quarto dashboard, such a chart fills its card, centred, as Quarto
+  fills a card with an image, less a line kept below it for maidr's text:
+  in a fill or flow card, a scrolling dashboard, a sidebar, on a phone and
+  in a card shown full screen. It stood at its own size at the card's
+  left, shrunk to the card only when taller than it. The card scrolls to
+  maidr's braille and review fields, and keeps the room for its scrollbar,
+  so the chart keeps its size and place while a reader uses it, and a
+  pointer finds the point under it. A 'flexdashboard' still shrinks a
+  chart to its box when it is taller.
+* A captioned chart given an `out.width` and aligned right or centre is
+  placed as knitr places its image under Bootstrap 4 and 5 too, which make
+  a figure an inline block; it stood at the left of the column.
+
+### ggplot2
+
+* Each subplot of a `facet_wrap()` or `facet_grid()` chart highlights the
+  marks of its own panel. maidr worked out the name of a panel's grob from
+  its place in the grid, which ggplot2 does not name them by: in a 2 x 2
+  grid the top right and bottom left panels took each other's marks, and
+  in one of two rows and three columns, or three and two, four of the six
+  panels another's. The reader heard one panel's values with another's
+  marks lit, and the subplots were out of order, as maidr.js places each
+  where its first mark is: the 2 x 2 wrap of Regions A to D opened on
+  Region C. A panel is now found where ggplot2 draws it (#405).
+* A facet subplot is named as its strips name it, through the facet's
+  labeller: `labeller(vs = c("0" = "V-engine", "1" = "Straight"))` names it
+  "V-engine" where it was "0", and `label_both` "cyl: 4". A `label_parsed`
+  label is read as written, "alpha^2" (#405).
+* A line whose x breaks the author named, as
+  `scale_x_continuous(breaks = 1:12, labels = month.abb)` names them, is
+  read by those names when every point sits on one: "Month is Feb" where it
+  said "Month is 2", and "Month range: Jan to Dec" in the description, in
+  a facet's panels as in a single plot. Labels a function makes from the
+  numbers, such as `scales::label_dollar()`, still leave the numbers to the
+  axis's format, and a line with a point between named breaks keeps its
+  numbers.
+* The `d` key opens the chart description, and `L` then `T` says the
+  title, on a box plot, violin plot, heat map, scatter plot, smooth,
+  volcano plot and gantt chart. Their layers carried an empty object, `{}`,
+  where maidr.js reads a title as text, and maidr.js failed on it: `d`
+  opened nothing, and `L`, `T` said nothing and left the reader in label
+  mode, where braille, text and the arrows were refused until they pressed
+  Escape. A layer title is now written as one string or left out, and a
+  layer without one is read under the chart's title.
+* A heat map's values are named by its legend's title, as the groups of a
+  stacked or dodged bar chart are. With `labs(fill = "Correlation")` the
+  legend said Correlation while a cell was announced as "value is 0.8",
+  after the column the fill was mapped to, and the description's Z axis
+  said "value". Without `labs(fill = )` the value is still named after
+  that column, or "count" for `geom_bin_2d()`.
+* A scatter plot coloured by group, `aes(colour = group)`, is read as one
+  layer per group, as a grouped lattice `xyplot()` is. It was read as one
+  cloud, each point carrying its group in a `color` field maidr.js does not
+  read, so a reader never heard which group a point was in, PageUp said "No
+  additional layer", and the description named no groups. Each group is a
+  layer in the legend's order, named as the legend names it, "Cylinders 4"
+  for the entry "4" under the title "Cylinders" ("Group A" on its own
+  under the title "Group"), and highlighted through its own points. A
+  colour mapped to a continuous value is not a group, and a faceted
+  scatter is still read whole (#413).
+* A layer that maps x or y in its own `aes()` is read under the axis title,
+  `labs()` included, as the chart shows it. The layer's own mapping replaced
+  the title outright, so `geom_histogram(aes(y = after_stat(density))) +
+  labs(y = "Density")` was announced as "after_stat(density) is 0.07" while
+  the axis said "Density", and a one-layer `geom_col(aes(month, sales))`
+  lost its `labs()` titles to "month" and "sales". A layer is now named for
+  its own mapping only when another layer read beside it plots something
+  else on that axis -- `geom_col(aes(y = sales)) + geom_line(aes(y = target))`
+  still reads "sales" and "target" -- and then by the name ggplot2 gives it,
+  "density" rather than "after_stat(density)". Decoration maidr does not
+  read, such as `annotate()` and `geom_text()` value labels, does not count
+  as such a layer, nor does a `stat_function()` curve, so a density
+  histogram with a normal curve over it reads "Density" on both. Layers
+  read together as one entry -- line layers merged into one multi-series
+  layer, and the layers of a facet panel -- are named by the axis title
+  when they plot different things, rather than after the first of them
+  (#349).
+* A point layer follows the same rule. It was always read under the axis
+  title, so the points of `geom_col(aes(y = sales)) +
+  geom_point(aes(y = target))` were announced as "sales", and two
+  `geom_point()` layers plotting `hp` and `qsec` both as "hp". They now read
+  "target", and "hp" and "qsec"; so does a `geom_pointrange()` or
+  `geom_errorbar()` that maps its own y beside a layer plotting something
+  else. A constant in `aes()` -- the `y = 0` a lollipop's stems start from,
+  or `aes(x = "")` for a one-group strip chart -- names no variable, so it
+  neither names its layer ("0") nor counts as another layer plotting
+  something else; nor does a segment or curve drawn with an arrow. A
+  category dodged or nudged by hand -- `as.numeric(term) + 0.1`, or
+  `factor(cyl)` beside `cyl` -- is still that category (#349).
+* A bar drawn as a stack of rows is read as one bar, its value the sum of
+  the rows. `ggplot(mtcars, aes(factor(cyl), mpg)) + geom_bar(stat =
+  "identity")` draws three bars, one per cylinder count, each a stack of
+  one rect per car; it was read as 32 bars, the first three labelled 4, 6
+  and 8 by position though each belonged to another car, the other 29 with
+  no category ("factor(cyl) is missing"), and every value a running total
+  of its stack. It now reads 4 is 293.3, 6 is 138.2 and 8 is 211.4, and the
+  highlight covers the whole bar: each stack is given an invisible rect
+  spanning its segments for maidr.js to outline, as a selector naming the
+  segments matched more rects than there are bars and highlighted nothing
+  (#404).
+* A 'patchwork' composition is titled, subtitled and captioned by
+  `plot_annotation()`, as patchwork draws it, or else titled by the title
+  all of its plots carry, and has no title of its own when they are titled
+  apart. It was titled after the plot added last: a 2 x 2 grid of
+  titled plots was called "Line Plot 2", the title of its fourth plot, in
+  its accessible name and its description, and a title set with
+  `plot_annotation()` was not read. Each plot is still read under its own
+  title.
+* A legend titled by its scale's name, as
+  `scale_fill_gradient(name = "Correlation")` or
+  `scale_fill_viridis_c("Correlation")` titles it, now titles the values it
+  groups: a heatmap's values, and the fill groups of dodged and stacked bars
+  and stacked areas. They were read under the mapped column ("score" where
+  the legend says "Correlation"), or under a `labs()` title that the scale's
+  name replaces on the chart. An area chart with no fill mapped is no
+  longer given a fill title by a scale or `labs()` set for one.
+* A scatter plot's points on breaks the author named, as
+  `scale_x_continuous(breaks = 1:12, labels = month.abb)` names them, are
+  read by those names on either axis, as a line's points already are
+  (#414). A point at 2 was read "month is 2" where the axis shows "Feb". The
+  number stays the point's position, and the name is announced in its
+  place, as a discrete axis's is. Points that do not all sit on named
+  breaks, or under labels a function makes, are still read by their
+  numbers. A chart flipped with `coord_flip()` is read by each axis's own
+  names too: a flipped line's points were read by their numbers.
+* A heatmap whose fill is an expression of its data, as
+  `aes(fill = score * 2)` or `log(score)`, is read with the values ggplot2
+  draws it from, in `geom_tile()` and `geom_raster()`. Each tile's value was
+  looked up as a column named after its mapping, which named none, so every
+  cell was read as missing. An expression for `x` or `y`, as
+  `factor(month, levels = month.abb)`, or a `geom_tile()` given data of its
+  own, stopped `show()` and `save_html()` with "attempt to set an attribute
+  on NULL". The layer's values are now evaluated as ggplot2 evaluates them,
+  in the layer's data and under its mapping.
+* A heatmap whose fill is not mapped, as `geom_tile(fill = "steelblue")` or a
+  bare `geom_raster()`, is read with no values. Its tiles are all drawn in
+  one colour, but the data's third column was read as their values, and
+  announced under that column's name.
+* A heatmap filled by categories is read by the numbers its legend shows,
+  as `factor(score * 10)` shows 10, 20 and 30, and as missing where its
+  legend shows names, as `fill = grade` shows "High" and "Low". A factor's
+  tiles were read as its level codes, 1, 2 and 3, which its legend does
+  not show, and a column of names as missing, with a coercion warning.
+* A scatter plot flipped with `coord_flip()` names each point by its
+  category. The names were read from the axis drawn where the scale is
+  not: `aes(group, value) + geom_point() + coord_flip()` read the values 1,
+  2 and 3 as "a", "b" and "c", and the groups by their positions.
+* A scatter plot coloured by a number, as `aes(colour = depth)` colours
+  it, is read with each point's colour value under the legend's title, and
+  the value sets the point's intensity in sonification. The value was
+  carried only as text, in a field maidr.js does not read, so a reader
+  heard nothing of the colour bar, and the legend had no title in the
+  reading.
+* A heatmap whose x and y are not its data's first two columns is drawn
+  and highlighted as written. maidr reorders a heatmap's rows before
+  drawing, making its x and y factors, and took them to be the first two
+  columns: in `data.frame(score, x, y)` the fill was made a factor and
+  drawn with a discrete legend, and moving between cells highlighted the
+  wrong tiles. Where the tiles draw data of their own, the plot's data
+  belongs to another layer, and that layer's points were moved to discrete
+  positions, drawn on discrete axes and described as categories. A heatmap
+  under `scale_x_continuous()` or `scale_y_continuous()` keeps its numbers
+  and is drawn: made factors, its first two columns stopped `save_html()`
+  with "Discrete value supplied to a continuous scale".
+* A heatmap on a continuous x or y scale is read by the value each tile
+  is drawn at. maidr matched tiles to cells by a level's index, so a
+  heatmap at x = 10 and 20 was read as missing in every cell.
+* A heatmap whose grid its stat computes, as `stat_summary_2d()` and
+  `stat_density_2d(geom = "raster", contour = FALSE)` compute one, is drawn
+  as written and read by the values its fill shows, as `geom_bin_2d()`
+  already was. maidr made the observations such a stat computes from into
+  categories, so the summary drew one tile per observation and the density
+  no tiles at all, and it read every cell as missing, on a grid of one row
+  and one column per observation. `geom_bin_2d()` is read by the variable
+  its fill shows, as `after_stat(density)`: it was read by its counts,
+  under the fill's title. Moving between the cells of a computed grid
+  highlights the tile drawn for each: where every bin held something,
+  cells were highlighted on other cells' tiles. A computed grid whose stat
+  colours nothing, as `stat_summary_2d(fill = "steelblue")`, is read under
+  no title rather than under the one its stat would give a legend.
+* A legend titled by its guide, as
+  `guides(fill = guide_colourbar(title = "Correlation"))` or a scale's
+  `guide = guide_legend(title = "Kind")` titles it, now titles the values it
+  groups, ahead of the scale's name and `labs()`, as ggplot2 draws it. The
+  guide's title was not read, so the values were announced under another
+  name than the legend's. A guide's title or a scale's name given as a
+  function, as ggplot2 3.5 and later allow with
+  `scale_fill_gradient(name = toupper)`, is read as the title it returns. A
+  scale's name given as one stopped `show()` and `save_html()` with "cannot
+  coerce type 'closure' to vector of type 'character'".
+* An axis titled by its scale's name, as `scale_x_continuous("Month")`
+  titles it, is read under that name in scatter plots, lines, smooths, bars,
+  histograms and box plots, in each facet panel and each plot of a
+  patchwork, as heatmaps, contours, dot plots, Gantt charts and hexbins
+  already are. They were read under `labs()` or the mapped column: "month
+  is 1" where the axis shows "Month", and `labs(x = "Old")` where the
+  scale's name replaces it on the chart. A name given as a function, as
+  ggplot2 3.5 and later allow with `scale_x_continuous(toupper)`, is read as
+  the title it returns.
+* A legend titled in plotmath is read by its title as it is written:
+  `labs(fill = quote(alpha^2))` as "alpha^2", and
+  `scale_fill_gradient(name = bquote(Delta ~ .(n) ~ m))` as "Delta ~ 2 ~ m".
+  A title given to `labs()` or a scale as a call was taken for no title, and
+  the values were read under the mapped column, as was a two-sided formula,
+  taken for a function, and an `expression()` of two. An `expression()` of
+  one, and a guide's plotmath title, were already read as written.
+* A heatmap filled by categories is read by the names its legend shows:
+  `aes(fill = grade)` is read "grade is low", "grade is high", where every
+  tile was read "grade is missing". Each cell holds its category's place in
+  the legend, in the order the legend lists them -- a factor's levels, or a
+  scale's `limits` -- and the layer's z axis names each place as the legend
+  does, by a scale's `labels` where it gives them, so the lowest cell is the
+  legend's first category and the highest its last. Categories named by
+  numbers, as `factor(score * 10)`, are read by those numbers, as before,
+  unless a scale relabels them. An NA is read as missing. The description's
+  "Min value" and "Max value" still read the first and last places, 1 and
+  the number of categories: maidr.js states those two without the axis's
+  format.
+* A chart whose axes or title are written in plotmath is read, with each
+  title as it is written: `labs(x = expression(x^2))` as "x^2", and
+  `labs(title = quote(alpha^2))` as "alpha^2", in every kind of layer, each
+  facet panel and each plot of a patchwork. An axis titled in plotmath, by
+  `labs()`, `xlab()` or `ylab()`, stopped `show()` and `save_html()` with
+  "Axis value must be a list, string, numeric, or NULL", and no page was
+  written. A title, subtitle or caption in plotmath drew the chart as a
+  picture, with "Plot could not be rendered interactively" ("'length = 3'
+  in coercion to 'logical(1)'" for a call, "No method asJSON S3 class:
+  expression" for an `expression()`). A scale's name or a patchwork's
+  `plot_annotation()` title given in plotmath was dropped for `labs()` or
+  the mapped column.
+* A histogram over dates or times is read by the dates and times it bins.
+  `geom_histogram()` over a `Date` read a bin as "d is 20,457.5 through
+  20,464.5", in the days since 1970 ggplot2 bins dates in, and now reads
+  it "d is 2026-01-04 through 2026-01-11". One over `POSIXct` date-times
+  read seconds since 1970, and one over `hms` clock times seconds since
+  midnight, "h is 300 through 900", now "h is 00:05:00 through 00:15:00".
+  The bins' axis draws each number as an ISO date, as a date and time in
+  the scale's time zone -- the data's, or the one
+  `scale_x_datetime(timezone = )` gives -- or as hh:mm:ss, as each bin is
+  read, in the description's bin range and modal bin, and in the data
+  table. A bin edge at noon, where ggplot2 puts the edges of bins centred
+  on days, is read as the day it falls on, as R prints it. The axis also
+  says what one of its numbers counts, a day or a second, so a maidr.js
+  that reads that (xability/maidr#1695) reads the bin width as a span of
+  time, "constant 1 week"; maidr.js 4.17.0 still reads it as a number,
+  "constant 7".
+* A stacked, filled or counted bar chart, or a stacked area chart, grouped
+  by an expression of the data, as `aes(fill = factor(wt %% 2))`, is read,
+  each group by the name its legend shows. The expression was taken for a
+  column's name, and `show()` and `save_html()` stopped with "'length = 3'
+  in coercion to 'logical(1)'", for an expression on `x` too. A stack
+  grouped by any other expression, as `fill = wt %% 2 == 1`, was read, but
+  each move could highlight another group's bar; its rects are now drawn in
+  the order its groups are read. A mapping that names a column, as
+  `fill = group` or `fill = factor(cyl)`, is read as before.
+* A stacked area chart names each band by the level it is drawn in.
+  ggplot2 numbers the bands by the levels the data holds, and a factor
+  level no row held named the band after it: of levels a, b and c with no
+  row of b, the c band was read as "b".
+* A date-time at midnight is read with its time. A line, step, point or bar
+  layer over `POSIXct` read its midnight point as "t is 2026-01-01" beside
+  "t is 2026-01-01 01:00:00", in the data table too, and a series all at
+  midnight read as dates: `format()` leaves the time off when every value
+  it is given falls at midnight, and each value was given alone. Every
+  date-time is now written "2026-01-01 00:00:00", in its own time zone, in
+  each layer alike, so a move between layers still finds the same x. A
+  candlestick chart's date-times keep their time too. A `Date` is still
+  read as a date.
+* A scatter over dates or date-times is read in time order. `geom_point()`
+  over a `Date` or `POSIXct` sent its x as text, where maidr.js reads a
+  scatter's positions as numbers: its points were walked in the order of
+  their y values, `[` and `]` found no extreme ("No maximum value to go to
+  in this layer"), the description lost the correlation and the x range,
+  and its tones raised errors in the browser. The points now send the
+  axis's own numbers, days or seconds since 1970, and the axis a format
+  that draws them as dates or date-times in the scale's time zone, so they
+  are read as before and walked in time order, and `[`, `]`, the
+  correlation and the tones work. The description's x range is still
+  stated in those numbers, and a move from the points to a line over the
+  same column does not land on the same x: maidr.js states the range
+  without the format, and matches no number to a line's text.
+* An area over dates or date-times is read by them. `geom_area()` read a
+  band over `POSIXct` as "t is 1,767,243,600", the seconds since 1970
+  ggplot2 builds the axis in, and one over `Date` as "d is 20,454", where a
+  line over the same column read the date. The band's x is now read back
+  through the scale and written as the line writes it, "t is 2026-01-01
+  00:00:00" and "d is 2026-01-01", in the description's range and the data
+  table too, so a move between an area and a line over the same column
+  lands on the same x. An area over an expression of the data, as
+  `aes(x = d + 0)` or `aes(x = year / 2)`, or over date-times with
+  fractions of a second, is read at the data's x alone. It also read the
+  vertices ggplot2 adds to align the bands of a stack, a few minutes either
+  side of each day as stops of their own: three stops a day under one
+  date, with totals that counted them.
+* An area under a transformed x scale, as `scale_x_log10()`,
+  `scale_x_sqrt()` or `scale_x_reverse()`, is read at the data's x, in the
+  data's units. ggplot2 builds such an axis in the scale's units, and the
+  area matched those against the data's own values to drop the vertices
+  ggplot2 adds to align a stack's bands. Nothing matched, so a stacked area
+  over x of 1 to 64 under `scale_x_log10()` read its first band in 21 stops,
+  three for each x. Where a value matched by chance, as 1 and 4 under
+  `scale_x_sqrt()`, the area read those alone and dropped the rest. And
+  every x was written in the scale's units: 2 read as 0.30103 under
+  `scale_x_log10()` and as -2 under `scale_x_reverse()`. The same held for
+  an x given as a column and as an expression, and in each panel of a
+  facet (#450).
+* A stacked area layer with its own `data` or `aes(fill = )` names its
+  bands by the levels it draws. The levels were read from the plot's data
+  and fill mapping, so a layer with data of its own read its bands with no
+  names, one whose fill differed from the plot's read them by the plot's
+  levels, and one with `inherit.aes = FALSE` by a fill it does not map. The
+  levels are now read as ggplot2 reads them: the layer's mapping, then the
+  plot's unless `inherit.aes = FALSE`, on the data the layer draws (#449).
+* A bar over date-times drawn in another time zone is read in that zone.
+  Under `scale_x_datetime(timezone = "Asia/Tokyo")`, `geom_col()` over UTC
+  date-times read the bar drawn at the tick "09:00" as "2026-01-15
+  00:00:00", the time in the data's zone; a line, point or area over the
+  same column read "2026-01-15 09:00:00". The bar now writes its date-time
+  in the scale's zone, as the others do (#448).
+* A heatmap is read in the order it is drawn. Its rows were read in the
+  order of the y values, which is the drawn order only on an axis drawn
+  the ordinary way round: under `scale_y_discrete(limits = rev)` the top
+  row was read as the bottom one, so the up arrow moved down, and under
+  `scale_x_reverse()` the columns ran right to left. Under
+  `scale_y_reverse()` every cell was read as missing, and under
+  `scale_y_log10()` most were: a tile is drawn at the transformed value,
+  which was matched against the untransformed ones. Each axis is now read
+  in the order its scale draws it, and where the tiles are not drawn in the
+  order maidr.js pairs one selector's rects with the cells in -- a reversed
+  axis, or tiles drawn from data of their own -- each cell is named by its
+  own tile, as a binned heatmap's are (#461).
+* A heatmap under `coord_flip()` is read as it is drawn, its x up the side
+  and its y along the bottom. It was read as the data lies, so the right
+  arrow moved up a tile and the up arrow right, and each axis was titled by
+  the aesthetic drawn along the other (#462).
+* A binned heatmap labels its bins in data units under a transformed
+  scale. `geom_bin_2d()`, `stat_summary_2d()` and a density drawn as a
+  raster bin after the transformation, and their bins were labelled with
+  the transformed edges: under `scale_x_reverse()` a bin from 1 to 2 read
+  "-2 to -1", and under `scale_x_log10()` a bin from 10 to 100 read "1 to
+  2". Each edge is now put back through the scale's inverse and read lower
+  first, so the bin reads "1 to 2" and "10 to 100"; a bin reaching past
+  the scale's domain, as below zero under `scale_x_sqrt()`, reads from its
+  end. The bins keep the order they are drawn in (#470).
+
+* A heatmap under `coord_flip()` formats each axis by the scale of the
+  aesthetic drawn along it. The number format of a scale's label function
+  went to the axis of the same name, which a flipped heatmap draws the other
+  aesthetic along: under `scale_x_continuous(labels =
+  scales::label_dollar())` its y values were read as dollars and its x
+  values unformatted. Other layers are read by aesthetic under
+  `coord_flip()` and keep their formats (#471).
+* An area under a transformed y scale reads each band in data units.
+  ggplot2 transforms y before it stacks, so a band's height is in the
+  scale's units, and the area wrote it as built: a band of 100 read 2 under
+  `scale_y_log10()`, a band of 0.1 read -1, a band of 16 read 4 under
+  `scale_y_sqrt()`, and a band of 10 read -10 under `scale_y_reverse()`.
+  Each band now reads its own value, as it reads without the scale; a
+  `position_fill()` band still reads its share (#457).
+* A stacked area under a y scale that does not add warns that its top is
+  not drawn at its total. ggplot2 stacks the bands after transforming
+  them, so under `scale_y_log10()` bands of 10 and 100 are drawn up to
+  1000, their product, while MAIDR announces their sum, 110, as the total.
+  The sum stays the announced total, and the warning, of class
+  `maidr_nonadditive_stack`, names `coord_transform(y = ...)`, which stacks
+  in data units. Scales that add, such as `scale_y_reverse()`, do not warn
+  (#467).
+* Dodged and stacked bars and candlesticks over date-times are read in the
+  zone their axis is drawn in, as a bar and a line are. Under
+  `scale_x_datetime(timezone = "Asia/Tokyo")` each read its x in the
+  data's zone, and a dodged or stacked bar also left midnight's time off,
+  writing "2026-01-15" where a line wrote "2026-01-15 00:00:00". The
+  browser check of #448 now reads these layers too (#456).
+
+### Base R
+
+* A Base R chart is laid out with the font it is exported in. maidr laid
+  a chart out on an off-screen `pdf(NULL)` page, measuring its text with
+  Helvetica's metrics, and exported it with svglite in svglite's own font;
+  the two agreed only while svglite's "sans" was Arial, which measures as
+  Helvetica does. svglite 2.3.0 asks the system for "sans" instead (DejaVu
+  Sans on most Linux systems), and text R places from its width, such as a
+  `dotchart()`'s labels, moved by a pixel or two from where R draws it,
+  in single plots and in `layout()`, `par(fig = )` and `par(mfg = )`
+  pages. Charts are now laid out, recorded and measured on the svglite
+  device they are exported with, so the layout
+  follows the export's font whatever svglite picks. ggplot2, lattice,
+  pheatmap and ComplexHeatmap charts are measured on that device too.
+* Each `abline()` on a Base R plot is outlined by its own line. A layer
+  drawn by `abline()` or `qqline()` named every line `abline()` drew on its
+  plot, one selector each for its one series, so beside a second
+  `abline()`, beside a `qqline()`, or with both `h` and `v` given, maidr.js,
+  which pairs selectors with series, outlined none of them. Each now names
+  the line it reads: the `h` or `v` values it was given, or the line
+  through its two endpoints. Where no line drawn matches, the selectors
+  are what they were (#465).
+* A `vioplot()` violin's curve is read as the density it is. Each point's
+  `sm.density()` estimate was sent as `width`, the field the ggplot2 and
+  matplotlib violins fill with the width a violin is drawn at, and a
+  maidr.js that names the number by its field called it a width, in the
+  data table and as each point was read. It is now sent as `density` too,
+  and `width` keeps the same number for a maidr.js that reads only that.
+* A Base R chart that draws random numbers is exported as it was drawn.
+  maidr exports a chart by drawing the recorded call again, and drew it
+  from whatever random state the session had by then: a `wordcloud()`
+  came out with its words turned and placed differently from the cloud on
+  the reader's screen, a `stripchart(method = "jitter")` with other jitter,
+  and each again differently on every save. Each call now keeps the random
+  state it started from and is drawn again from it. Exporting a chart also
+  no longer moves the session's random numbers on, which changed what a
+  script's `set.seed()` gave every call after it.
+* A Base R chart is laid out on a page of the size it is drawn at. maidr
+  drew it with `ggplotify::as.grob()`, which lays every drawing out on a
+  7 x 7 in page of its own, and the chart was then stretched onto its
+  7 x 5 in: a legend's lines ran into one another and the title sat half
+  as far below the top edge as R puts it. The drawing is now made on a page
+  of the chart's own size, with the graphical parameters `as.grob()` sets,
+  so at 7 x 7 in it is the drawing `as.grob()` made (#355).
+* A Base R chart is drawn with the margins and text size its `par()` calls
+  set -- `mar`, `mai`, `oma`, `omi`, `mex` and `cex` -- where maidr drew it
+  with R's own. A chart given small margins, as `par(mfrow = c(5, 1), mar =
+  c(1, 2, 1, 1))` gives a grid R draws at 7 x 5 in, was drawn with larger
+  ones and its plots squeezed, and at a size asked for it was called too
+  small to draw, though R drew it there (#355).
+* A Base R chart's axes show the tick labels R shows. R's `axis()` leaves
+  out a label that would run into the one before it, but the drawing maidr
+  makes of a Base R chart kept every label, so they ran together on a
+  small chart or in the panels of a `par(mfrow)` grid: 10, 12 and 14 on a
+  short y axis where R shows 10 and 14. The labels R leaves out are now
+  left out too, measured as R measures them at the chart's size (#355).
+* Up moves up a column of a `mosaicplot()` or `spineplot()`, and Down down
+  it. Both draw the first level of the second variable at the top of each
+  column, and maidr emitted it as the first series, which maidr.js reads
+  as the bottom segment: the reader started on the top tile, Up moved the
+  highlight down the column, and the column's sum came after its bottom
+  tile. The series now run from the bottom tile up (#412).
+* An `assocplot()` heat map highlights the cell being read. Its selectors
+  named the top band first, as the cells are listed, where a selector grid
+  names the bottom row first (the heat row of the selectors table in
+  maidr.js's `docs/SCHEMA.md`), so every outline was on the band mirrored
+  top to bottom: the reader on Green, at the bottom, saw the Brown cell at
+  the top outlined (#412).
+* A Base R `layout()` page is drawn with the `widths`, `heights` and
+  `respect` its call sets. maidr set the page up again from the matrix
+  alone, so every column was as wide and every row as tall as the others:
+  the first plot of `layout(matrix(1:2, 1), widths = c(3, 1))` took half
+  the width, where R gives it three quarters, and the plot of a single
+  cell, as in `layout(matrix(1), widths = lcm(5), heights = lcm(5))`,
+  filled the page. Each plot is now drawn where R draws it -- with `lcm()`
+  sizes, a `respect` matrix, cells that span several rows or columns,
+  empty cells, and in the one cell of each layout set up over a page of
+  plots, a grid's among them, to draw a plot or a legend's `plot.new()`
+  panel over them, or in the one panel of such a layout over several cells
+  given `widths`, `heights` or `respect` -- and shows the tick labels R
+  shows at its size. A size asked
+  for now stops when R cannot draw the page at it, and a size no one asked
+  for is enlarged until every plot, the smallest included, has room. When
+  it is the cells the call sized with `lcm()` that do not fit on the page,
+  the error and the message name them. The matrix is the argument R takes for
+  it, written by name after the sizes, as in
+  `layout(widths = c(3, 1), mat = m)`, or without a name after a size
+  written with one, as in `layout(widths = c(3, 1), m)`. maidr took the
+  widths for the matrix: it warned that it could not draw the page, drew
+  none of it, and read the plots in a grid of the wrong shape, one of them
+  missing. A size left out with an empty argument, as in
+  `layout(m, , c(1, 3))`, which leaves out the widths, no longer loses the
+  page either: maidr drew only the first plot, over the whole page, and
+  read every plot as one. A `layout()` maidr did not record, made through
+  `graphics::layout()` or before an earlier `show()` or `save_html()` on
+  the device, keeps the widths and heights R gave its cells too, read from
+  where R drew its plots, where every edge of its cells is an edge of one
+  and its cells fill the page, where maidr drew its columns all as wide,
+  and its rows all as tall, as each other. Its plots are read in the grid
+  of those cells too, as a recorded `layout()`'s are, so a reader moves
+  through other subplots than before: maidr read the plots of
+  `graphics::layout(matrix(c(2, 1), 1), widths = c(1, 3))`, or of a
+  scatter plot with marginal plots laid out with `widths` and `heights`,
+  as one subplot of several layers, and a plot spanning a row of cells
+  over rows of other heights as a subplot in the first of them only. Each
+  plot is now a subplot of the cell R drew it in, in each cell it spans,
+  and a cell no plot was drawn in is an empty subplot. Such a layout's
+  cells keep the share of the page R gave them on the device the plots
+  were drawn on, which is their size on a page of any size where
+  `widths` and `heights` set it, but not where `lcm()` did, and R does
+  not say which. A size no
+  one asked for is enlarged until those shares leave every plot room, as
+  for a recorded `layout()`, and the message says it is the shares: an
+  `lcm(4)` column drawn on a 10 x 8 in device is then drawn at 9 x 5 in,
+  where R draws it 4 cm wide at 7 x 5 in. At a size asked for that they
+  leave a plot no room at, the cells are drawn the same size, as before,
+  rather than the chart stopping, both where R draws the page, as for that
+  `lcm(4)` column at 7 x 5 in, and where R stops, as for relative `widths`
+  of 5 : 1 there. The one cell of such a layout is read as
+  R reports it, a region of the page as `par(fig = )` gives one, so a cell
+  sized with `lcm()` keeps its share of the author's page: drawn smaller
+  than that page, the chart can stop where R draws it. A grid set up
+  without maidr after a recorded `layout()` of its shape, as
+  `withr::with_par(list(mfrow = c(1, 2)), ...)` after
+  `layout(matrix(1:2, 1), widths = c(1, 3))`, is not given the recorded
+  call's sizes: maidr reads the regions R drew the page's plots in, which
+  are the recorded call's cells only where R drew them in that layout
+  (#361).
+* `save_html()` of a lattice chart exports that chart even while a Base R
+  call is recorded on the current device. The Base R adapter claimed any
+  object once the device held a recorded call, so the chart was written
+  out as the recorded Base R chart instead. The adapter now leaves a
+  ggplot2 or lattice object to that package's reading, whatever order the
+  plotting systems were registered in (#333).
+* `plot()` of a lattice or ggplot2 object is no longer recorded as a Base R
+  chart. maidr's `plot()` wrapper took the call for one: with no graphics
+  device open it drew the chart on the hidden device Base R recording
+  uses, so nothing appeared, and a later `show()` opened an empty scatter
+  plot. The call now passes straight to the package's own `plot()` method
+  (#333).
+* A density curve shaded with `polygon()` is read as the curve.
+  `d <- density(x); plot(d); polygon(d, col = ...)`, Base R's usual way to
+  fill the area under a density, was saved as a picture with "This plot
+  contains unsupported elements": the polygon counted as an overlay maidr
+  could not read, though it is drawn through the curve's own points. A
+  polygon through the points of a line or density curve read from the same
+  plot is now left out of the reading, as a legend is, and drawn as it
+  was; any other polygon still makes the chart a picture (#409).
+* `layout(1)`, and `par(op)` with the settings `op <- par(mfrow = ...)`
+  saved, are read as the resets they are: a chart drawn after one is read
+  as a single panel. maidr kept the grid set before the reset, and described
+  the chart as one panel of a grid whose other panel was empty (#352).
+* A `par(mfrow)` or `layout()` page of several plots is titled by what R
+  draws over all of them, with `title(outer = TRUE)` or `mtext(outer =
+  TRUE)`, or else by the title all of its plots carry, and has no title of
+  its own when they are titled apart. It was titled, and subtitled, after
+  its last plot's `main` and `sub`: a grid of three species plots was
+  called "Species: virginica" in its accessible name and its description
+  while the reader stood on setosa, and a title drawn over the plots with
+  `title("Overall", outer = TRUE)` was lost to the last plot's. Each plot
+  is still read under its own title.
+* A title written after a plot with `title()` titles that plot, as its
+  `main` does: `plot(x); title("Sales")` is read as `plot(x, main =
+  "Sales")` is. maidr read such a title only as the chart's own, on a chart
+  of one panel, and only when given as `main =`. So each panel of a
+  `par(mfrow)` grid titled this way was read without a title, `title("Sales")`
+  was not read at all, and `hist(x, ann = FALSE); title("Sales")` was read
+  under "Histogram of x", which R does not draw there. Written over a plot's
+  own title, as in `qqnorm(x); title("Sales")`, it is the one read, as R
+  draws it on top.
+* A chart drawn onto a plot with `add = TRUE`, as `hist(y, add = TRUE)` or
+  `contour(volcano, add = TRUE)` draws one, has no title of its own and is
+  read under the plot's axis titles, as R draws no title or axis title for
+  it. Its layer was read under those its function gives a plot of its own,
+  "Histogram of y" over an x axis "y", or under a `main`, `xlab` or `ylab`
+  it was given, which R does not draw either, and a chart of one panel was
+  named after that `main` in place of the plot's own title. A `title()`
+  written after such a chart titles the plot under it, and a `main` given to
+  `lines()` or `points()`, which R ignores with a warning, no longer titles
+  its layer.
+* A Base R chart is titled the way R titles it. `hist(mtcars$mpg)` writes
+  "mtcars$mpg" under its x axis and "Histogram of mtcars$mpg" above it, and
+  the chart maidr drew, in `show()`, `save_html()`, a knitted document and
+  the static image a chart falls back to, wrote the values instead,
+  "c(21, 21, 22.8, 21.4, ...)" for as long as the data ran: maidr draws the
+  chart again from the values it recorded, and R names these titles after
+  how an argument was written. The same went for the other charts R titles
+  that way, among them `plot(x, y)`, `plot()` of a vector, a time series or
+  a table, `image()`, `persp()`, `matplot()`, `mosaicplot()`,
+  `sunflowerplot()`, `spineplot()`, `cdplot()`, `qqplot()`, `acf()`,
+  `pacf()`, `ccf()`, `interaction.plot()`, `cpgram()`, `monthplot()`,
+  `lag.plot()` and `symbols()`, and for two arguments written alike, as in
+  `plot(rnorm(100), rnorm(100))`. The chart is still drawn from the
+  recorded values, so each chart a loop draws, or one drawn from `rnorm()`,
+  shows the data it was drawn with. An argument written longer than R lets
+  a name be (10,000 bytes), or written as `..1`, is still titled with its
+  values (#353).
+* `monthplot()`'s `xlab` names the series, not the years. It names the axis
+  the month labels are written along, and was put on the cycles, so
+  `monthplot(nottem, xlab = "Month")` was read "Month is 1921, Temperature
+  (F) is 44.2, Group is Jan" and described with a "Month range: 1920 to
+  1939". It is now the name each month is read under, and the cycles are
+  "Year" for a monthly or quarterly time series, "Cycle" otherwise: "Year is
+  1921, Temperature (F) is 44.2, Month is Jan" (#406).
+* A `qqline()` is read under the axis titles of the plot it is drawn on,
+  "Theoretical Quantiles is -2.33, Sample Quantiles is -2.2" on a
+  `qqnorm()`, where it was "X is -2.33, Y is -2.2": a line drawn on a plot
+  took the plot's titles only when drawn with `abline()`, `lines()` or
+  `points()` (#406).
+* A correlogram's value axis is named as `plot.acf()` names it: "ACF" for
+  a `ccf()` as for an `acf()`, where the reading said "CCF" while the chart
+  said "ACF", and "ACF (cov)" for a covariance, where it said
+  "Autocovariance". An `xlab` or `ylab` the call gives is read too (#406).
+* The cells of an `image()` heat map are named by the `axis()` labels drawn
+  at their centres. `image(m, axes = FALSE)` with `axis(1, at = seq(0, 1,
+  length.out = 5), labels = c("Mon", ...))` and `axis(2, ...)` was read by
+  index, "Day is 2, Hour is 1" for the cell the chart shows as Tue at 9am,
+  and "Highest cell: 3, 4"; it now reads "Day is Tue, Hour is 9am".
+  Several `axis()` calls on one side are read together; calls that name
+  some cells and not others name none (#406).
+* The two halves of a `biplot()` are titled "Observations" and "Variables",
+  under the chart's own title. Both carried the chart's title and plot the
+  same two components, so nothing in the lobby or the description said
+  which half was which (#406).
+* The data a screen reader reads names a Base R chart's axes, and a
+  histogram's title, as the chart draws them. `hist(mtcars$mpg)` was read
+  as a histogram over "Bin" with no title, and `plot(x, y)` and `qqplot(x,
+  y)` with no axis names at all, because the recorded values no longer said
+  how the arguments were written. The call now keeps that text, so a
+  histogram is read as "Histogram of mtcars$mpg" over "mtcars$mpg",
+  `plot(v)` as "Index" against "v", and the lines and density curves drawn
+  over either chart name the same axes. A title the call gives, or blanks
+  with `main = NULL`, still wins (#353).
+* A Base R scatter plot whose colours a `legend()` names is read as one
+  layer per legend entry. `plot(x, y, col = colours[group])` followed by
+  `legend(legend = c("4 cyl", "6 cyl", "8 cyl"), col = colours)` was read
+  as one cloud, each point carrying its colour's name, "coral", in a field
+  maidr.js does not read. Each colour the legend names is now a layer in
+  the legend's order, named for its entry, after the legend's `title`
+  when it has one, and highlighted through its own points. Points in a
+  colour no legend names are read as before (#413).
+* Points added with `points()` to a Base R plot are outlined as the points
+  being read. A point layer took its plot's first points, so in
+  `plot(x, y); points(x2, y2)` moving through the second layer outlined
+  the first layer's points. A layer drawn by `plot()` or `points()` now
+  names the points drawn at its own coordinates; where none are, it names
+  the plot's first points, as before (#466).
+* Each group of a `stripchart()` is a layer named after it, so the layers
+  read "A" to "F" in the description and on PageUp, where each was "Scatter
+  Plot". The name was written to a `fill` field maidr.js does not read for
+  a layer (#413).
+* A Base R chart titled with a plotmath call, `main = bquote(mu == .(n))`
+  or `xlab = quote(x[i])`, keeps its drawing and its data. maidr handed the
+  recorded call on to be evaluated, so the chart maidr exported had nothing
+  drawn on it, a box plot or Q-Q plot was read with no data, an axis was
+  named "[" in the data, and `barplot()` stopped at the call itself with
+  "object 'mu' not found". The call is now recorded as the expression it
+  stands for, which R draws the same (#353).
+* A Base R chart whose title or axis title is not one string is drawn as R
+  draws it. `i <- 3; plot(1:5, main = i)` and `barplot(c(1, 2, 3), xlab =
+  2024)` were exported with nothing drawn on them, and nothing said so: the
+  drawing maidr makes of a Base R chart again stopped on a `main`, `sub`,
+  `xlab` or `ylab` given as a number, a logical, several values or a list
+  such as `list("Title", font = 2)`, or as plotmath to `curve()`, `ylab =
+  quote(x^2)`, or to a formula `plot()`, `main = expression(alpha)`; on a
+  `title()` given several `line` or `outer` values, none, or a missing
+  `outer`; on an `axis()` given several values of `side`, `tick`, `pos`,
+  `outer`, `font`, `lwd` or `lwd.ticks` or a missing `outer`, `lwd` or
+  `lwd.ticks`, on `axis(labels = NA)` and `axis(1, at = numeric(0))`; and on
+  an `mtext()` spread over several sides, `adj` or `padj` values, such as
+  `mtext(c("Left", "Right"), side = c(2, 4))`. It left out values of an
+  `mtext()` whose `at` held fewer positions than values, or a missing one,
+  drew a missing `mtext()` text or tick label as "NA", and drew an axis's
+  ticks in each of several `col`, `col.ticks` or `lty` values in turn. Each
+  is now drawn as R draws it, several values of `main`, `xlab` or `ylab` a
+  line apart and those of `sub` all on its one line, and the title and axis
+  titles a screen reader reads are the same text, a line for each value:
+  they were the first value alone. The titles of `curve()`, and of a
+  formula plot with a `subset`, written as code, such as `main = grp` in a
+  loop, are read the same way, and drawn with the values R drew them with:
+  they were announced as the first word of the code, or as no title, and
+  drawn by running the code again, so that a title holding `sample()` or a
+  counter was drawn with another value.
+  The y axis of a `plot()` of several time series, drawn a panel each, is
+  announced as the first series' name, the title R gives its panel; it was
+  the `ylab` R does not draw. A chart that still cannot be drawn again, such
+  as one with `axis(1, padj = c(0, 1))`, falls back to the static image,
+  with a warning that says why, rather than being exported empty; the
+  image's alt text says it could not be made interactive, and names the
+  page it shows, the last one R drew: by the chart's title, or for several
+  panels by the title R drew over them or by each panel's own, its plot's
+  or `title()`'s. In a knitted document it stays knitr's figure,
+  and the document's build says why once, as it does for a chart whose
+  build stops (#358).
+* `plot()` of a function, such as `plot(sin, -pi, pi)`, `plot(dnorm, -3, 3)`
+  or `plot(function(x) x^2)`, is read as the line `curve()` draws for it,
+  over the points R drew, wherever the function is written among the
+  arguments, as in `plot(main = "Sine", sin, -pi, pi)`. `save_html()` and
+  `show()` stopped with "object of type 'builtin' is not subsettable" (or
+  'closure' or 'special'), a knitted chunk showed a picture of it, and
+  `plot(sin)` with no range, or with only `from`, `to` or `xlim`, was read
+  as a scatter with no points. Its axes are named as R names them, "x" and
+  the first line of the function as written, "sin". Drawn over another chart
+  with `add = TRUE`, or as points with `type = "p"`, it is shown as a
+  picture of the chart, as `curve()` is. A function of `TRUE` and `FALSE`,
+  such as `plot(function(x) x > 0.5)`, is read at the 0 and 1 R draws it
+  at, and so is `curve(x > 0.5)`, which was read as a line with no points;
+  one whose values are other than numbers, such as dates, is shown as a
+  picture. `plot()` of a time series of one series, a one-way table or a
+  data frame of two columns is announced with the axis titles R draws for
+  it, such as "Time" and "AirPassengers" for `plot(AirPassengers)`, where
+  it had none, or had them only with another argument written first, as in
+  `plot(main = "Nile", Nile)`. So written, a time series is read as the
+  line R draws for it and `plot(main = "D", density(x))` as the density
+  curve, as they are written first, where each was read as a scatter of its
+  points. A title `plot()` derives for an axis, such as "Time", "v" for
+  `plot(v)`, "mpg" for `plot(mpg ~ wt, data = mtcars)` or "Density" for
+  `plot(density(x))`, is not announced where R draws none: where the call
+  blanks it, as `ylab = ""` does, or gives it as `NULL` to a time series,
+  or turns titles off with `ann = FALSE` or `par(ann = FALSE)`.
+  `plot(v, ylab = "")` was announced with "v". A title written on an axis
+  after the plot with `title(xlab = )` or `ylab` is announced as R draws
+  it there: `plot(x, y, ann = FALSE); title(xlab = "Weight")` was
+  announced with "x".
+  So is one written with `mtext()` centred on that side, the string
+  nearest the axis where there are several, where maidr announces no title
+  of its own for that axis, as for `plot(x, y, ann = FALSE)`. A bar chart,
+  box plot or strip chart keeps maidr's "Category" and "Value", or a
+  formula's names, and `hist()`, `curve()` and `qqnorm()` keep the titles
+  they derive, even where R draws none. On a chart of several y axes, drawn
+  with `par(new = TRUE)` and `axis(4)`, each series is titled by what is
+  written beside its own axis (#359).
+* A line or step chart whose y axis the author named tick by tick, as a
+  hypnogram's `axis(2, at = 1:5, labels = c("N3", "N2", "N1", "REM",
+  "Awake"))`, is read by those names: "Sleep stage is N1" where it said
+  "Sleep stage is 3", and the y value still sets the tone and the braille,
+  as on a ggplot2 line over a factor. A point is named only when every
+  point of its layer sits on a named tick.
+* Ticks named by a factor, or by another classed value such as a date, as
+  in `axis(2, at = 1:3, labels = factor(c("low", "mid", "high")))`, name a
+  line's points as text labels do. R draws such labels as the text
+  `as.character()` makes of them, but maidr read only character labels, so
+  the points were read by their numbers.
+* A line's x axis labels set with `axis(1, at = , labels = )` name the
+  points at their ticks. They were handed to the points in turn, the first
+  label to the first point. So a line from July on, under
+  `axis(1, at = 1:12, labels = month.abb)`, was read from "Jan", and a line
+  drawn right to left was read with its names reversed. The points are now
+  named only when every one sits on a named tick, as on the y axis.
+* A `stars()` chart highlights the star being read. Its reading emitted no
+  selectors, so no move outlined anything; each star is now outlined
+  through the polygon it is drawn as, whose corners are the spoke tips the
+  reader moves along. A chart drawn with `draw.segments = TRUE` still has
+  no outline (#410).
+* A Base R chart is the page R's device shows: the last one. After
+  `hist(mtcars$mpg); hist(mtcars$hp)` R shows the second histogram alone,
+  on a page of its own, but `show()` and `save_html()` made one chart of
+  every plot drawn on the device: both histograms' data in one subplot,
+  under a drawing of the first, so a reader heard data that was not on the
+  chart, and saw a chart R no longer showed. The same happened whenever a
+  plot started a new page, as `plot(x)` and then `heatmap(m)`, or a fifth
+  plot under `par(mfrow = c(2, 2))` after a reset to one panel. maidr now
+  reads the page each call was drawn on from R itself, so the chart is the
+  last page, with all the panels of a `par(mfrow)`, `par(mfcol)` or
+  `layout()` grid on it, each plot in the panel R drew it in -- also when
+  maidr did not record the call that set the grid up, made through
+  `graphics::par()` or `withr::with_par()`, or before an earlier `show()`
+  or `save_html()` on the device, or when a plot is drawn over the whole
+  page after `par(mfrow = c(1, 1), new = TRUE)`, as a legend for all the
+  panels is, where maidr read every plot as a layer of one subplot. A plot drawn
+  after `par(new = TRUE)` is drawn over the plot before it, in its panel,
+  where maidr drew the first alone or gave the second a panel of its own;
+  an inset drawn after `par(fig = , new = TRUE)`, or a plot in a screen of
+  `split.screen()`, is drawn in the region of the page R gave it; a plot
+  `par(mfg = )` sends to a panel out of turn is in that panel;
+  `plot.new()` and `frame()` take a panel as they do in R, where maidr
+  moved the next plot into it; a `legend()`, `text()` or `lines()` drawn
+  on such a panel, or on a plot maidr does not record such as
+  `smoothScatter()`, is drawn there, where maidr drew it over the plot
+  before and read it as part of that plot; one drawn over a plot after
+  `par(new = TRUE)` and `plot.new()`, as a second series with an axis of
+  its own is, is drawn in the coordinates it was drawn in, where maidr drew
+  it in the plot's, and is read with that plot also in an earlier panel or
+  screen `par(mfg = )` or `screen()` sent R back to, where maidr read it
+  with the plot drawn last; one drawn after `par(mfg = )`, or `screen(n, new =
+  FALSE)` of `split.screen()`, sends R back to the panel or screen of an
+  earlier plot is drawn on that plot and read with it, where maidr read it
+  with the plot drawn last, and drew it on that plot or not at all -- but
+  not what R clips away: after `screen(n, new = FALSE)`, until `axis()`,
+  `title()`, `mtext()`, `box()` or a change of `xpd` works R's clip out
+  again, R clips what is drawn to the plot in the screen before and shows
+  none of it, and maidr neither draws nor reads it; and
+  nothing drawn on an
+  earlier page -- its data, titles, `lines()` or `legend()`, or a size it
+  would need -- reaches the chart, even when the plot that started the new
+  page was drawn while `maidr_off()` was in effect. A page `replayPlot()`
+  puts back on a device that keeps a display list is the chart, with what
+  was drawn on it when `recordPlot()` saved it, where maidr read the plots
+  and calls drawn since with it. `symbols()` without
+  `add = TRUE` draws a plot of its own, and is the plot of its page,
+  shown as a picture since maidr does not read it, where `symbols()` alone
+  gave a chart with nothing on it. A page that holds no plot maidr
+  recorded, as after `hist(x); plot.new()`,
+  `hist(x); plot.new(); text(0.5, 0.5, "note")` or
+  `hist(x); smoothScatter(y)`, or a page `replayPlot()` puts back from a
+  plot drawn while `maidr_off()` was in effect, is no longer exported as
+  the histogram before it, or as a chart with nothing on it: `show()` and
+  `save_html()` stop and say the page holds no plot maidr recorded. So do
+  they, and say why, for a line added to a plot an earlier `show()` or
+  `save_html()` read, or to a page `replayPlot()` puts back from before
+  then: that call let go of what maidr recorded of it. A plot drawn over
+  the one before it after a `par(new = TRUE)` made through
+  `graphics::par()` or `withr::with_par()` is titled as after one maidr
+  records: on a chart of two y axes, each series by what is written
+  beside its own axis, where every title went to the second series. A
+  plot in a screen of `split.screen()` is drawn with the margins and size
+  of text R drew it with, those `screen()` puts back for that screen, and
+  without the outer margins `split.screen()` takes away while its screens
+  are in use, where maidr drew it with those set last in any screen, under
+  outer margins R had taken away; and so is a plot whose margins or size
+  of text a `par()` call made through `graphics::par()` or
+  `withr::with_par()` set, which maidr drew with R's own. The
+  picture maidr draws of a page it cannot read or draw again has each plot
+  where R drew it too -- over the plot before it, in its panel of a grid,
+  or in its screen or region of the page -- also where what put it there
+  was not recorded: a `par()` call made through `graphics::par()` or
+  `withr::with_par()`, `screen()`, or a panel `plot.new()` took; and what
+  `par(mfg = )` or `screen(n, new = FALSE)` sent R back to add is drawn on
+  the plot R added it to, clipped as R clips it. The picture drew a plot
+  after such a `par(new = TRUE)` on a page of its own, which lost the
+  plots before it, as on a chart of two y axes whose second axis maidr
+  cannot draw again;
+  drew one such a `par(mfg = )` sent out of turn, or one after a panel
+  `plot.new()` took, in the next panel; drew every plot of a call that
+  draws several, as `plot()` of a fitted model does, on one page, where R
+  shows the last of them; and drew a `split.screen()` page's last plot
+  alone in the first screen's place, with R's warning "calling
+  par(new=TRUE) with no plot" (#360).
+* `barplot()` draws its bars in the order the author gives them, as R
+  does, and they are read in that order. maidr sorted the categories, and
+  the rows of a matrix, alphabetically before drawing: a chart scripted
+  North, South, East, West was drawn and read East, North, South, West, and
+  `barplot(c(5, 7, 3, 9), names.arg = c("Jan", "Feb", "Mar", "Apr"))` Apr,
+  Feb, Jan, Mar. The rows of a stacked or dodged chart were sorted without
+  the `legend.text` and `col` that go with them, so each series was drawn
+  in another's colour under another's name, and read under that name: in a
+  stacked chart of Solar, Wind and Hydro, Hydro's numbers were drawn in
+  Solar's green, named "Solar" in the legend and read as Solar's. This
+  reverses what 0.5.0 said ("A named vector is still sorted alphabetically
+  before drawing"): to draw bars sorted, sort the data before `barplot()`,
+  as without maidr.
+* A Base R chart is clipped to its plot region where R clips it. maidr drew
+  it with every graphical parameter `ggplotify::as.grob()` sets, among them
+  `xpd = NA`, which draws past the plot region what R clips to it: the
+  spikes of `plot(type = "h")` ran from zero down through the x axis and
+  its labels to the edge of the chart, and an `abline()` or a density
+  curve drawn with `lines()` ran across the axes, with the reader's
+  highlight drawn along them. Each call is drawn with the `xpd` R had as
+  it started, so a line drawn after `par(xpd = NA)` still runs past the
+  plot region, as R draws it (#415).
+* `bxp(boxplot(x, plot = FALSE))`, `barplot(hist(x, plot = FALSE)$counts)`
+  and `plot(barplot(h, plot = FALSE), h)` highlight the chart being read.
+  Every selector named a plot after the last, `graphics-plot-2-...` on a
+  page whose only plot is `graphics-plot-1`, so no move highlighted
+  anything: the computing call, made from the drawing call's arguments,
+  took the plot the drawing call started (#408).
+* In a figure of several Base R panels, as `par(mfrow = c(2, 2))` draws, a
+  panel R framed with `box()`, as `plot()` and `boxplot()` do, is outlined
+  in the lobby along its frame. A box plot's panel had no outline: the
+  frontend outlines the one element holding a panel's marks, and a box
+  plot's boxes, whiskers and outliers are several, held together only with
+  every other panel's marks.
+* `hist()` of dates or date-times is read by the dates and times it bins:
+  `hist(days, "weeks")` read a bin as "days is 20,458 through 20,465", in
+  days since 1970, and now reads it "days is 2026-01-05 through
+  2026-01-12"; `hist(times, "hours")` read seconds since 1970. The bins'
+  axis draws each number as an ISO date, or as a date and time in the
+  values' own time zone, else the session's, and says what one of its
+  numbers counts, as a ggplot2 histogram's does (see ggplot2 above).
+* A line over `POSIXct`, as `plot(times, y, type = "l")` draws it, reads its
+  midnight point with its time, "2026-01-01 00:00:00", where it read
+  "2026-01-01" beside "2026-01-01 01:00:00" (see ggplot2 above). So does a
+  candlestick chart over date-times.
+* `plot(times, y)` over `POSIXct` or `Date` reads its points as the
+  date-times or dates they are: it read "t is 1,767,243,600", the seconds
+  since 1970. The points keep those numbers, so they are still walked in
+  time order, and the axis draws them, in the values' own time zone (see
+  ggplot2 above).
+* A curve drawn beside another on one Base R plot is outlined by its own
+  polyline. A smoother drawn with `lines()` -- `lowess()`, `density()`,
+  `smooth.spline()` -- took the plot's first line, so over
+  `plot(x, y, type = "l")`, or after a `lines()` drawn over a histogram,
+  it outlined the user's line instead of itself. A line drawn by `plot()`
+  or `lines()` named every line of its plot, one selector each for its one
+  series, so beside any other curve maidr.js, which pairs selectors with
+  series, outlined nothing. Each now names the polyline drawn through its
+  own points; where none is, the selectors are what they were (#460).
+* An `image()` drawn with `ylim` or `xlim` given high to low, which R draws
+  reversed, is read in the order it is drawn: column 1 of `z` at the top
+  under a reversed `ylim`, and its rows right to left in value under a
+  reversed `xlim`. It was read as the ordinary way round, so the up arrow
+  moved down; each cell's selector turns with it (#464).
+
+## Documentation
+
+* The README gains an "R Markdown and Quarto" section, and it, the
+  getting-started vignette, `?maidr_on` and the examples say that
+  `library(maidr)` is enough in a document; the example articles no longer
+  call `maidr_on()` (#352).
+* A new examples article, "lattice Chart Examples", shows every lattice
+  reading on a small chart, each marked **[experimental]**, and is listed
+  under "Experimental plot families" on the examples hub and in the
+  pkgdown Articles menu. The README gains a lattice table under
+  "Experimental Plot Types" and says what printing a lattice chart does;
+  the getting-started vignette shows lattice use, and it and `?maidr` list
+  lattice's readings as experimental. Five lattice example scripts ship
+  with the package, listed by `run_example()` and run with
+  `run_example("<name>", type = "lattice")` (#333).
+* The keyboard table in the README, the getting-started vignette and the
+  examples hub says what the arrows do on a horizontal chart. It said Up and
+  Down move between "box plot sections", which holds for a vertical box
+  plot only: on a horizontal one, as the vignette's own `bwplot()` is, Up
+  and Down move between the boxes and Left and Right along the sections
+  (#411).
+* The Manhattan plot in the `volcano` example and in `?maidr_manhattan`
+  titles its x axis "Genomic position", which is what its x holds, and
+  names each chromosome's stretch on the ticks, "chr1" to "chr3". The axis
+  was titled "Chromosome", so a SNP on chromosome 3 was read "Chromosome is
+  450" (#411).
+* The DotPad SDK pin moved with the maidr.js 5.0.0 bundle to SDK 3.0.5. Its
+  braille engine is now `ttb-engine.mjs` and `ttb-engine.wasm` with
+  `liblouis.wasm` and `liblouis-tables.data`, and its notices are
+  `LIBLOUIS-COPYING.LESSER` and `MORPHOBR-NOTICE.txt`;
+  `maidr_download_dotpad_sdk()` fetches those files into `dotpad-sdk/3.0.5`,
+  and documents carry `lib/dotpad-sdk-3.0.5/`. A copy downloaded for 3.0.3
+  is not used: download again to keep the DotPad offline.
+  `?maidr_download_dotpad_sdk`, `?"maidr-options"`, the README and the
+  getting-started vignette now describe these files, where they described a
+  14 MB liblouis build shipped with its LGPL text and wrapper sources.
+* The getting-started vignette said the DotPad SDK's licence does not
+  permit redistribution. Dot Inc.'s SDK guide says instead what anyone who
+  redistributes the SDK must keep beside it. The vignette now gives the
+  reason maidr.js leaves the SDK out, its size (about 14 MB), and says that
+  maidr does not include it either, that jsDelivr serves Dot Inc.'s files
+  from the MAIDR mirror `xability/dotpad-sdk-guide`, that
+  `maidr_download_dotpad_sdk()` keeps a DotPad offline, and which licence
+  files to keep when serving the SDK yourself.
+
 # maidr 0.5.0
 
 ## New Features

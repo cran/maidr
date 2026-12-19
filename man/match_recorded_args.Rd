@@ -4,7 +4,12 @@
 \alias{match_recorded_args}
 \title{Name a recorded call's arguments the way R matched them}
 \usage{
-match_recorded_args(function_name, definition, args)
+match_recorded_args(
+  function_name,
+  definition,
+  args,
+  target = dispatched_definition(function_name, definition, args)
+)
 }
 \arguments{
 \item{function_name}{Name of the recorded function}
@@ -12,6 +17,9 @@ match_recorded_args(function_name, definition, args)
 \item{definition}{The original (unwrapped) function that was called}
 
 \item{args}{Recorded argument list of evaluated values}
+
+\item{target}{The definition the call dispatched to, when the caller has
+resolved it already}
 }
 \value{
 \code{args} with the names R matched, in the recorded order
@@ -28,8 +36,7 @@ Two properties are preserved deliberately:
 \itemize{
 \item \strong{Order.} \code{match.call()} reorders arguments into formal order; the
 recorded list keeps the user's order and only gains names. Replay does
-\code{do.call()}, which honours names regardless of position, while
-\code{apply_barplot_sorting()} and friends still find the height in slot 1.
+\code{do.call()}, which honours names regardless of position.
 \item \strong{The dispatch argument stays exactly as written.} S3 dispatch happens
 on the first argument of the \emph{generic}, and methods are free to rename
 it: \code{plot.formula()} calls it \code{formula}, not \code{x}. Naming a positional

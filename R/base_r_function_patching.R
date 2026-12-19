@@ -14,6 +14,10 @@
 .maidr_patching_env$.patching_active <- FALSE
 .maidr_patching_env$.auto_show_callback_id <- NULL
 
+# The random state the Base R call being recorded started from, noted by
+# `ensure_maidr_device()` and taken by `log_plot_call_to_device()`.
+.maidr_call_start <- new.env(parent = emptyenv())
+
 #' Schedule auto-show after the current top-level expression completes
 #'
 #' Uses R's task callback mechanism. When a HIGH-level plot function is called,
@@ -107,12 +111,15 @@ open_maidr_temp_device <- function() {
   }
 
   temp_file <- tempfile(fileext = ".pdf")
-  # Match the SVG export device size (R/svg_utils.R) so that grobs
-  # drawn here are not resampled into a different aspect ratio. A
-  # mismatch causes chartSeries title/date bracket to be clipped and
-  # x-axis tick labels (month/year) to overlap on export.
+  # Nothing drawn here reaches the chart: the recorded calls are drawn again
+  # on a page of the chart's own size when it is made (see
+  # `base_r_drawing_grob()`), so this page is opened at maidr's default size.
   grDevices::pdf(temp_file, width = 7, height = 5)
   device_id <- grDevices::dev.cur()
+  # A device just opened has drawn nothing. What is kept under its number
+  # was recorded on a device that had it before, such as the last chunk of
+  # a knit that stopped with an error.
+  clear_device_storage(device_id)
 
   .maidr_patching_env$.temp_device_file <- temp_file
   .maidr_patching_env$.temp_device_id <- device_id
@@ -172,10 +179,23 @@ close_maidr_temp_device <- function() {
 #' @return The current device ID after ensuring one is open
 #' @keywords internal
 ensure_maidr_device <- function() {
+  # Every recording wrapper calls this before it draws: in a knit, the call's
+  # marker tells from the page count whether it drew several pages, and the
+  # call is drawn again from the random state it starts from.
+  note_knit_call_start()
+  # The page the call draws on is counted (see base_r_page_tracking.R),
+  # even where something took out the hook `.onLoad()` set.
+  set_base_r_page_hook()
+  note_call_random_state()
   if (grDevices::dev.cur() == 1) {
     # No device open - create temp PDF to prevent default window
     open_maidr_temp_device()
   }
+  # And the panel and number of the plot it starts (`end_base_r_call()`),
+  # known by the wrapper's frame, which `log_plot_call_to_device()` is
+  # called from too.
+  wrapper <- sys.parent()
+  begin_base_r_call(grDevices::dev.cur(), wrapper)
   grDevices::dev.cur()
 }
 
@@ -195,7 +215,7 @@ replay_to_native_device <- function(device_id = grDevices::dev.cur()) {
   close_maidr_temp_device()
 
   # Open native graphics device
-  grDevices::dev.new()
+  open_default_device()
 
   # Replay every call in its original order using ORIGINAL functions
   # (not wrapped). Replaying in order preserves interleaved LAYOUT calls
@@ -204,9 +224,14 @@ replay_to_native_device <- function(device_id = grDevices::dev.cur()) {
     replay_plot_call(
       call_entry$function_name,
       call_entry$args,
-      call_entry$call_env
+      call_entry$call_env,
+      call_entry$arg_text,
+      call_entry$rng_state
     )
   }
+  # A par() setting every parameter, as par(oldpar) does with a list saved
+  # on the hidden device, takes away the mark the device is remembered by.
+  remember_default_device()
 
   invisible(NULL)
 }
@@ -219,23 +244,139 @@ replay_to_native_device <- function(device_id = grDevices::dev.cur()) {
 #' the call is rebuilt and evaluated in the environment captured at record
 #' time so those expressions resolve exactly as they did originally.
 #'
+#' Such a call's titles are recorded as the values R drew (see
+#' `with_drawn_titles()`), and drawn as those values: evaluated again, a
+#' title's code would run what it does again, and could give another value.
+#' An expression vector among them is handed over quoted, as
+#' `call_with_written_args()` hands it.
+#'
+#' Otherwise the recorded values are drawn, each argument `arg_text` names
+#' passed under a symbol spelled as it was written (see
+#' `call_with_written_args()`), so a title R derives from that text comes
+#' out as it did in the user's own call.
+#'
 #' @param function_name Name of the recorded function
 #' @param args Recorded argument list (values and/or expressions)
 #' @param call_env Environment captured when NSE arguments could not be
 #'   forced at record time, or NULL when all args are plain values
+#' @param arg_text The text each argument was written as, NA where its
+#'   value is replayed as it is, from `written_arg_text()`; or NULL
+#' @param rng_state The `.Random.seed` the call started from, which the
+#'   replay draws from and then puts the session's own state back (see
+#'   `with_random_state()`); or NULL to draw from the session's state
 #' @return The result of the replayed call (invisibly)
 #' @keywords internal
-replay_plot_call <- function(function_name, args, call_env = NULL) {
+replay_plot_call <- function(function_name, args, call_env = NULL,
+                             arg_text = NULL, rng_state = NULL) {
+  if (!is.null(rng_state)) {
+    return(with_random_state(rng_state, replay_plot_call(
+      function_name, args, call_env, arg_text
+    )))
+  }
   orig_fn <- get_original_function(function_name)
   args <- clean_maidr_args(args)
 
   has_language_args <- any(vapply(args, is.language, logical(1)))
   if (has_language_args && !is.null(call_env) && is.environment(call_env)) {
+    quoted <- vapply(args, is.expression, logical(1))
+    args[quoted] <- lapply(args[quoted], function(value) call("quote", value))
     replay_call <- as.call(c(list(orig_fn), args))
     return(invisible(eval(replay_call, envir = call_env)))
   }
 
-  invisible(do.call(orig_fn, args))
+  invisible(call_with_written_args(orig_fn, args, arg_text))
+}
+
+#' Call a function on recorded values, passed under the names they were
+#' written as
+#'
+#' `deparse1(substitute(x))` of a symbol is the symbol's name, whatever
+#' characters it holds, so binding the recorded value of `hist(mtcars$mpg)`
+#' to a symbol named "mtcars$mpg" and passing that symbol gives `hist()` the
+#' value that was recorded and the title it gave the user's call. Nothing
+#' the user wrote is evaluated again: a loop variable, or `rnorm(10)`, is
+#' read as the value it had when the chart was drawn.
+#'
+#' Two arguments written alike but holding different values, as in
+#' `plot(rnorm(5), rnorm(5))`, cannot share a name in one environment. The
+#' later one is bound in an environment of its own, and reaches `fn`
+#' through the `...` of a function that environment encloses: `...` hands
+#' an argument on as it was written, so `substitute()` gives "rnorm(5)" for
+#' both axes and each draws its own values. Only such an argument goes that
+#' way, since a function that rebuilds its call with `match.call()` sees it
+#' as `..1`; and only one passed by name, since the `...` comes after every
+#' other argument. An unnamed one is passed as its value.
+#'
+#' @param fn The function to call
+#' @param args Recorded argument list, as `replay_plot_call()` passes it
+#' @param arg_text The text each argument was written as, or NA; one entry
+#'   per recorded argument, which maidr's own `.maidr_` entries only ever
+#'   follow; or NULL
+#' @return What `fn` returns
+#' @keywords internal
+call_with_written_args <- function(fn, args, arg_text) {
+  free_for <- function(env, name, value) {
+    !exists(name, envir = env, inherits = FALSE) ||
+      identical(get(name, envir = env, inherits = FALSE), value)
+  }
+
+  env <- new.env(parent = environment())
+  # The arguments written like an earlier one but holding another value:
+  # each layer an environment binding at most one value to each name, and
+  # the arguments it passes on by name.
+  layers <- list()
+  arg_names <- names(args) %||% character(length(args))
+  forwarded <- logical(length(args))
+
+  for (i in seq_along(arg_text)) {
+    name <- arg_text[[i]]
+    if (is.na(name) || i > length(args)) {
+      next
+    }
+    value <- args[[i]]
+    if (free_for(env, name, value)) {
+      assign(name, value, envir = env)
+      args[i] <- list(as.name(name))
+      next
+    }
+    if (!nzchar(arg_names[i])) {
+      next
+    }
+    at <- Position(function(layer) free_for(layer$env, name, value), layers)
+    if (is.na(at)) {
+      at <- length(layers) + 1L
+      layers[[at]] <- list(env = new.env(parent = env), args = list())
+    }
+    assign(name, value, envir = layers[[at]]$env)
+    layers[[at]]$args[[arg_names[i]]] <- as.name(name)
+    forwarded[i] <- TRUE
+  }
+
+  # An expression vector is handed over quoted, which evaluates to it. A
+  # function evaluates the arguments it is handed, but plot()'s formula
+  # method evaluates its `...` again with eval(), which runs the expressions
+  # an expression vector holds: `main = expression(alpha)` looked up alpha,
+  # and the chart could not be drawn again.
+  quoted <- vapply(args, is.expression, logical(1))
+  args[quoted] <- lapply(args[quoted], function(value) call("quote", value))
+
+  if (length(layers) == 0) {
+    return(do.call(fn, args, envir = env))
+  }
+
+  # `fn(<the other arguments>, ...)`, called through one function per
+  # layer, each enclosed by its layer's environment and adding the layer's
+  # arguments to the `...` it hands on.
+  caller <- function(...) NULL
+  body(caller) <- as.call(c(list(fn), args[!forwarded], list(quote(...))))
+  environment(caller) <- env
+  for (layer in layers) {
+    inner <- caller
+    caller <- function(...) NULL
+    body(caller) <- as.call(c(list(inner), layer$args, list(quote(...))))
+    environment(caller) <- layer$env
+  }
+  caller()
 }
 
 #' Find the environment a name is bound in
@@ -365,19 +506,35 @@ muffle_promise_restart <- function(expr) {
 #' alternative is the pre-existing behaviour, where the whole call simply
 #' errored, so the retry is the better trade -- but it is a trade.
 #'
+#' The retried call draws the chart, so the titles it draws are the ones R
+#' drew. Handed `drawn`, each `main`, `sub`, `xlab` and `ylab` written as
+#' code is passed through a function that keeps its value there when the
+#' call evaluates it, as the call evaluates it: `plot()`'s formula method
+#' reads it within its `data`. See `forced_titles()` for a call that did not
+#' need the retry.
+#'
 #' @param original_function The unwrapped plotting function
 #' @param recorded_call `match.call()` captured by the wrapper
 #' @param caller_env The wrapper's calling frame
 #' @param original_error The error condition the direct call raised
+#' @param drawn An environment the titles the retried call draws are kept
+#'   in, under their names, or NULL to keep none
 #' @return Result of the retried call
 #' @keywords internal
 retry_call_in_caller_frame <- function(original_function,
                                        recorded_call,
                                        caller_env,
-                                       original_error) {
-  rebuilt_call <- as.call(
-    c(list(original_function), as.list(recorded_call)[-1L])
-  )
+                                       original_error,
+                                       drawn = NULL) {
+  args <- as.list(recorded_call)[-1L]
+  if (is.environment(drawn)) {
+    for (name in intersect(base_r_title_names, names(args))) {
+      if (is.language(args[[name]])) {
+        args[[name]] <- as.call(list(title_keeper(name, drawn), args[[name]]))
+      }
+    }
+  }
+  rebuilt_call <- as.call(c(list(original_function), args))
 
   tryCatch(
     muffle_promise_restart(eval(rebuilt_call, caller_env)),
@@ -385,6 +542,87 @@ retry_call_in_caller_frame <- function(original_function,
     # error the user's actual call produced.
     error = function(e) stop(original_error)
   )
+}
+
+# The titles R draws a chart with, which a call recorded as written records
+# as the values R drew rather than as their code.
+base_r_title_names <- c("main", "sub", "xlab", "ylab")
+
+#' A function that keeps the value of a title as the call evaluates it
+#'
+#' Put around a title's code in a call (see
+#' `retry_call_in_caller_frame()`), it is called with that code as its
+#' argument, which the call evaluates where and when it evaluates the title,
+#' and once, as R does.
+#'
+#' @param name The title's name
+#' @param drawn The environment the value is kept in
+#' @return A function of one argument, returning it
+#' @keywords internal
+#' @noRd
+title_keeper <- function(name, drawn) {
+  force(name)
+  force(drawn)
+  function(value) {
+    assign(name, value, envir = drawn)
+    value
+  }
+}
+
+#' The titles of a call that R evaluated drawing it, as it evaluated them
+#'
+#' A call whose arguments cannot all be evaluated where they were written,
+#' `curve()` always, is recorded as written, and its `main`, `sub`, `xlab`
+#' and `ylab` were recorded as their code. R evaluated each title it drew
+#' once, when it drew it, and the value it got is still held by the
+#' argument it was handed (`...` here). That value is read without
+#' evaluating the title again: evaluating it again ran what it does a
+#' second time -- the next random numbers, a counter -- and read another
+#' value than the one R drew. A title R did not evaluate (`ann = FALSE`) is
+#' left out, and stays as written.
+#'
+#' @param ... The arguments of the call, as the wrapper was handed them
+#' @return A named list of the titles R evaluated, by their values
+#' @keywords internal
+#' @noRd
+forced_titles <- function(...) {
+  titles <- tryCatch(
+    (function(..., main, sub, xlab, ylab) environment())(...),
+    error = function(e) NULL
+  )
+  if (is.null(titles)) {
+    return(list())
+  }
+  given <- Filter(
+    function(name) !eval(call("missing", as.name(name)), titles),
+    base_r_title_names
+  )
+  if (length(given) == 0) {
+    return(list())
+  }
+  forced <- given[!rlang::env_binding_are_lazy(titles, given)]
+  mget(forced, envir = titles)
+}
+
+#' A call recorded as written, with the titles R drew as their values
+#'
+#' The processors read the values, and the replay draws them, so the
+#' chart is drawn and announced with the titles R drew, and drawing it
+#' again does not evaluate them again.
+#'
+#' @param args The arguments of the call, as written
+#' @param drawn The titles R drew, by name, from `forced_titles()` or from
+#'   `retry_call_in_caller_frame()`
+#' @return `args`, each title R drew replaced by its value (an expression
+#'   vector for a plotmath call or symbol, as `calls_as_expressions()` gives
+#'   one)
+#' @keywords internal
+#' @noRd
+with_drawn_titles <- function(args, drawn) {
+  for (name in intersect(names(drawn), names(args))) {
+    args[name] <- calls_as_expressions(drawn[name])
+  }
+  args
 }
 
 #' Get original (unwrapped) function by name
@@ -702,7 +940,7 @@ find_original_function <- function(function_name) {
 #' @return Wrapped function
 #' @keywords internal
 create_function_wrapper <- function(function_name, original_function) {
-  # Special handling for barplot to include sorting logic
+  # barplot() is drawn from its forced arguments (create_barplot_wrapper())
   if (function_name == "barplot") {
     return(create_barplot_wrapper(original_function))
   }
@@ -729,11 +967,44 @@ create_function_wrapper <- function(function_name, original_function) {
         return(ORIG(...))
       }
 
+      # `plot()` of a lattice or ggplot2 object dispatches to that
+      # package's own method, which draws with grid, not Base R graphics.
+      # Recorded, it was read as an empty Base R scatter, and drawn onto
+      # the hidden device the recording opens rather than the screen. With
+      # that device already current, a lattice chart is drawn on a screen
+      # of its own; see lattice_draw_on_screen().
+      #
+      # Only the argument the generic `plot(x, y, ...)` dispatches on is
+      # forced: `x`, else the first unnamed one. The rest stay promises for
+      # the method to force when it means to -- `panel.first` belongs on
+      # the new plot, and the formula method evaluates `subset` within
+      # `data`. `x` is forced uncaught, as the generic's own UseMethod()
+      # forces it first, so one that fails to evaluate fails once, reported
+      # against the reader's call; a missing one is left for the original
+      # to report.
+      if (identical(FNAME, "plot")) {
+        dots <- as.list(substitute(list(...)))[-1L]
+        tags <- names(dots) %||% character(length(dots))
+        at <- match("x", tags)
+        if (is.na(at)) {
+          at <- match("", tags)
+        }
+        if (!is.na(at) && !eval(call("missing", as.name(paste0("..", at))))) {
+          first <- ...elt(at)
+          if (inherits(first, "trellis")) {
+            return(draw_on_default_device(lattice_draw_on_screen(..., .draw = ORIG)))
+          }
+          if (is_maidr_plot_object(first)) {
+            return(draw_on_default_device(ORIG(...)))
+          }
+        }
+      }
+
       this_call <- match.call()
       caller_env <- parent.frame()
 
       # Ensure a device is open to suppress default graphics window
-      ensure_maidr_device()
+      started_on <- ensure_maidr_device()
 
       # Fast path: forward the promises untouched, so each argument is
       # evaluated exactly once and lazily. `withVisible()` keeps the
@@ -749,8 +1020,10 @@ create_function_wrapper <- function(function_name, original_function) {
         }
       )
       if (call_failed) {
+        # The titles the retried call draws, kept as it draws them.
+        retried <- new.env(parent = emptyenv())
         result <- withVisible(
-          retry_call_in_caller_frame(ORIG, this_call, caller_env, result)
+          retry_call_in_caller_frame(ORIG, this_call, caller_env, result, retried)
         )
       }
 
@@ -764,17 +1037,31 @@ create_function_wrapper <- function(function_name, original_function) {
       args_list <- muffle_promise_restart(
         tryCatch(list(...), error = function(e) NULL)
       )
+      # `layout(m, , c(1, 3))` leaves an argument empty, which `list(...)`
+      # cannot take. `layout()` has evaluated every other one, so their
+      # values are read as it was given them; see given_argument_values().
+      if (is.null(args_list) && identical(FNAME, "layout")) {
+        args_list <- muffle_promise_restart(
+          tryCatch(given_argument_values(FNAME, ORIG, ...), error = function(e) NULL)
+        )
+      }
       call_env <- NULL
       if (is.null(args_list)) {
         args_list <- as.list(this_call)[-1L]
         call_env <- snapshot_call_env(args_list, caller_env)
+        # The titles as R drew them, read without evaluating them again.
+        args_list <- with_drawn_titles(
+          args_list,
+          if (call_failed) as.list(retried) else forced_titles(...)
+        )
       } else {
         # Give positionally supplied arguments the names R matched them to,
         # so every processor can read args[["breaks"]] / args[["type"]]
         # instead of re-deriving the match by hand. Only on this path: the
         # NSE branch above holds unevaluated expressions, and resolving the
         # dispatched method would have to force them.
-        args_list <- match_recorded_args(FNAME, ORIG, args_list)
+        target <- dispatched_definition(FNAME, ORIG, args_list)
+        args_list <- match_recorded_args(FNAME, ORIG, args_list, target)
       }
 
       # Computation-only calls (hist(x, plot = FALSE), boxplot(x,
@@ -790,13 +1077,33 @@ create_function_wrapper <- function(function_name, original_function) {
       # image" because the device is blank (#216).
       if (identical(args_list[["plot"]], FALSE) ||
           identical(args_list[["plot.it"]], FALSE)) {
+        forget_base_r_call(started_on)
         return(as_drawn(result))
+      }
+
+      # The values alone no longer say how they were written, which is what
+      # `hist()`, `plot()` and others title the chart after; see
+      # written_arg_text(). The NSE branch replays the expressions themselves.
+      arg_text <- NULL
+      if (is.null(call_env)) {
+        written <- as.list(substitute(list(...)))[-1L]
+        arg_text <- written_arg_text(FNAME, target, args_list, written)
+        # `plot()` of a function draws it with `curve()`, out of the
+        # wrappers' sight; see plot_function_values().
+        if (identical(target, graphics::plot.function)) {
+          drawn <- plot_function_values(
+            target, args_list, arg_text, written, result$value
+          )
+          args_list <- drawn$args
+          arg_text <- drawn$arg_text
+        }
       }
 
       device_id <- grDevices::dev.cur()
       log_plot_call_to_device(
         FNAME, this_call, args_list, device_id,
-        call_env = call_env
+        call_env = call_env,
+        arg_text = arg_text
       )
 
       # NOTE: auto-show is deliberately NOT scheduled here. show() ends the
@@ -876,8 +1183,9 @@ create_nse_wrapper <- function(function_name, original_function) {
       }
     )
     if (call_failed) {
+      retried <- new.env(parent = emptyenv())
       result <- retry_call_in_caller_frame(
-        original_function, this_call, caller_env, result
+        original_function, this_call, caller_env, result, retried
       )
     }
 
@@ -886,6 +1194,11 @@ create_nse_wrapper <- function(function_name, original_function) {
     # which only accepts language objects, and the curve values appended
     # below are a plain list.
     call_env <- snapshot_call_env(recorded_args, caller_env)
+    # The titles as R drew them, read without evaluating them again.
+    recorded_args <- with_drawn_titles(
+      recorded_args,
+      if (call_failed) as.list(retried) else forced_titles(...)
+    )
 
     if (identical(function_name, "curve")) {
       curve_values <- curve_recorded_values(recorded_args, result)
@@ -927,6 +1240,12 @@ create_nse_wrapper <- function(function_name, original_function) {
 #' The values are stored under a `.maidr_` name, so clean_maidr_args()
 #' drops them before the call is replayed.
 #'
+#' An expression of `TRUE` and `FALSE`, such as `curve(x > 0.5)`, is drawn
+#' at 1 and 0, the numbers `xy.coords()` makes of them, and kept as those
+#' numbers. Values of any other kind that are not numbers, such as dates,
+#' are not kept: drawn on an axis of their own, they would be announced as
+#' numbers that axis does not show.
+#'
 #' @param recorded_args Recorded (unevaluated) argument list of the call
 #' @param result The value curve() returned
 #' @return A list with `x`, `y` and `labels`, or NULL when the returned
@@ -939,6 +1258,9 @@ curve_recorded_values <- function(recorded_args, result) {
 
   x <- result$x
   y <- result$y
+  if (is.logical(y)) {
+    y <- as.numeric(y)
+  }
   if (!is.numeric(x) || !is.numeric(y)) {
     return(NULL)
   }
@@ -1000,10 +1322,115 @@ curve_default_labels <- function(recorded_args) {
   list(x = xname, y = paste(deparse(expr), collapse = ""))
 }
 
-#' Create enhanced wrapper for barplot with sorting logic
+#' Keep the points `plot()` drew a function at
+#'
+#' `plot(f)` dispatches to `graphics::plot.function()`, which draws `f` by
+#' calling `curve()`. That call is made from inside graphics, where the
+#' `curve()` wrapper never sees it, so only the `plot()` call is recorded,
+#' and its first argument is the function rather than any coordinates. Read
+#' as the data of a scatter, `plot(sin, -pi, pi)` stopped the save with
+#' "object of type 'builtin' is not subsettable", and `plot(sin)` was
+#' announced as a scatter with no points.
+#'
+#' `plot.function()` returns what `curve()` returned, the x and y it drew,
+#' so they are kept as the `curve()` wrapper keeps its own
+#' (`curve_recorded_values()`), and `detect_layer_type()` reads the call
+#' as it reads `curve()`. Values that wrapper cannot read as numbers, such
+#' as dates, are not kept, and the call is shown as a picture of the chart.
+#'
+#' The replay that draws maidr's chart, or that picture, is given, in place
+#' of the function, one that returns the y values R drew
+#' (`drawn_values_function()`): `curve()` evaluates it at the x it drew at,
+#' so maidr draws what R drew and what is announced. Called again, the
+#' function itself would be evaluated against whatever its free variables
+#' hold by then: after `for (k in 1:2) plot(function(x) sin(k * x), 0, pi)`
+#' both panels were drawn as `sin(2 * x)`, and once `k` was removed the
+#' chart was drawn blank. Left in the recorded call, a function of dates was
+#' read as the points of a scatter, which stopped the save with "object of
+#' type 'closure' is not subsettable".
+#'
+#' The axis titles are `plot.function()`'s. The x axis is `xname`, which it
+#' hands on to `curve()`. The y axis is the first line of the function as
+#' written, `deparse(substitute(x))[1L]`: "sin" for `plot(sin)`, where
+#' `curve(sin)` writes "sin(x)". The replay passes the function under a
+#' symbol named by its `arg_text` entry, so that entry is set to the same
+#' first line: a function written over several lines is titled as R titled
+#' it, in the drawing and in the data, and so is one handed over as a
+#' value, as `do.call()` does. A title no symbol can carry, "..1" for
+#' `plot(..1)` in a function of `...`, is handed to the replay as its
+#' `ylab` instead: passed as a value, the stand-in was drawn titled
+#' "function (x)". Neither title is announced where R draws none
+#' (`drawn_default_titles()`), as with `ylab = ""`, `ann = FALSE` or
+#' `par(ann = FALSE)`, which is read here, on the device R drew on.
+#'
+#' @param target `graphics::plot.function()`, which the call dispatched to
+#' @param args Recorded argument list, as `match_recorded_args()` names it
+#' @param arg_text The text each argument was written as, from
+#'   `written_arg_text()`
+#' @param written The expressions the arguments were written as
+#' @param value The value `plot()` returned
+#' @return List with `args` and `arg_text`. When `value` is what `curve()`
+#'   returns, `args` holds the function that returns its y values in place
+#'   of the one plotted, R's y title as `ylab` when no symbol can carry it,
+#'   and the points under `.maidr_curve_data` when they can be read.
+#' @keywords internal
+plot_function_values <- function(target, args, arg_text, written, value) {
+  if (!is.list(value) || !all(c("x", "y") %in% names(value))) {
+    return(list(args = args, arg_text = arg_text))
+  }
+
+  title <- NULL
+  at <- match("x", matched_arg_formals("plot", target, args))
+  if (!is.na(at) && at <= length(written)) {
+    title <- deparse(written[[at]])[1L]
+    arg_text[at] <- symbol_text(title)
+    args[[at]] <- drawn_values_function(value$y)
+  }
+
+  values <- curve_recorded_values(args, value)
+  if (!is.null(values)) {
+    # `xname` is read as `curve()` reads it; the y title is not `curve()`'s.
+    values$labels$y <- title
+    values$labels <- drawn_default_titles(args, values$labels, device_par_ann())
+  }
+  # A title no symbol can carry is handed to the replay as `ylab`, where the
+  # call draws it. The replay does not set `par(ann)`, so it draws the title
+  # under `par(ann = FALSE)` as it draws `plot(sqrt)`'s "sqrt".
+  drawn_title <- drawn_default_titles(args, list(y = title))$y
+  if (!is.null(drawn_title) && is.na(arg_text[at])) {
+    args$ylab <- drawn_title
+  }
+  if (!is.null(values)) {
+    args$.maidr_curve_data <- values
+  }
+  list(args = args, arg_text = arg_text)
+}
+
+#' A function that returns the values a plotted function was drawn at
+#'
+#' Stands in for the function in a recorded `plot(f)` call; see
+#' `plot_function_values()`. Its environment holds those values alone, not
+#' the frame it was made in.
+#'
+#' @param y The y values `curve()` drew
+#' @return A function of `x` returning `y`
+#' @keywords internal
+drawn_values_function <- function(y) {
+  force(y)
+  function(x) y
+}
+
+#' Create the wrapper that records barplot()
+#'
+#' Draws the bars from the arguments the author wrote, in their order, and
+#' records those same arguments: the chart maidr exports is drawn again from
+#' the record, and the bars are read from it. The wrapper used to sort the
+#' categories and the series alphabetically first, so the chart was drawn
+#' and read in an order the author had not chosen, and `legend.text` and
+#' `col`, which it left as they were, named and coloured another row's bars.
 #'
 #' @param original_function Original barplot function
-#' @return Enhanced wrapped function
+#' @return Wrapped function
 #' @keywords internal
 create_barplot_wrapper <- function(original_function) {
   wrapper <- function(...) {
@@ -1016,47 +1443,50 @@ create_barplot_wrapper <- function(original_function) {
     caller_env <- parent.frame()
 
     # Ensure a device is open to suppress default graphics window
-    ensure_maidr_device()
+    started_on <- ensure_maidr_device()
 
     # Force args defensively: barplot(y ~ x, subset = ...) style NSE
     # arguments cannot be forced outside the original call.
     args <- tryCatch(list(...), error = function(e) NULL)
 
     if (is.null(args)) {
-      # NSE arguments: skip sorting patches, record expressions + a snapshot
-      # of the caller bindings they name so replay evaluates them in the
-      # right context, with the values they had when the call was made.
+      # NSE arguments: record expressions + a snapshot of the caller
+      # bindings they name so replay evaluates them in the right context,
+      # with the values they had when the call was made.
       result <- original_function(...)
       recorded_args <- as.list(this_call)[-1L]
+      call_env <- snapshot_call_env(recorded_args, caller_env)
       log_plot_call_to_device(
         "barplot",
         this_call,
-        recorded_args,
+        with_drawn_titles(recorded_args, forced_titles(...)),
         grDevices::dev.cur(),
-        call_env = snapshot_call_env(recorded_args, caller_env)
+        call_env = call_env
       )
     } else {
       args <- match_recorded_args("barplot", original_function, args)
-      patched_args <- apply_barplot_patches(args)
+      # As recorded, so a plotmath title survives `do.call()` here too.
+      drawn_args <- calls_as_expressions(args)
 
-      result <- do.call(original_function, patched_args)
+      result <- do.call(original_function, drawn_args)
 
       # Computation-only calls (barplot(x, plot = FALSE) returns the bar
       # midpoints without drawing) must not be recorded, or they inject a
-      # phantom bar layer into the next render. The generic wrapper applies
-      # the same rule; barplot has its own path and needs it too.
+      # phantom bar layer into the next render, and are no longer followed
+      # (`forget_base_r_call()`). The generic wrapper applies the same rule;
+      # barplot has its own path and needs it too.
       if (identical(args[["plot"]], FALSE)) {
+        forget_base_r_call(started_on)
         return(invisible(result))
       }
 
-      # Log the PATCHED args: replay (both the exported SVG and the native
-      # fallback) re-draws from the recorded args, so recording the raw
-      # args while drawing the patched ones would desynchronize the SVG
-      # bar order from the extracted data order.
+      # Record the arguments drawn with: replay (both the exported SVG and
+      # the native fallback) draws again from the record, and the bars are
+      # read from it, so both follow the chart on the author's screen.
       log_plot_call_to_device(
         "barplot",
         this_call,
-        patched_args,
+        drawn_args,
         grDevices::dev.cur()
       )
     }
@@ -1158,50 +1588,6 @@ clean_maidr_args <- function(args) {
   args
 }
 
-#' Apply modular patches to barplot arguments
-#'
-#' @param args List of arguments passed to barplot
-#' @return Modified arguments with applied patches
-#' @keywords internal
-apply_barplot_patches <- function(args) {
-  # Store patch manager in package-private environment (not .GlobalEnv)
-  if (is.null(.maidr_patching_env$patch_manager)) {
-    .maidr_patching_env$patch_manager <- PatchManager$new()
-  }
-
-  patch_manager <- .maidr_patching_env$patch_manager
-  patch_manager$apply_patches("barplot", args)
-}
-
-#' Apply sorting logic to barplot arguments for consistent visual ordering
-#'
-#' @param args List of arguments passed to barplot
-#' @return Modified arguments with sorted matrix data
-#' @keywords internal
-apply_barplot_sorting <- function(args) {
-  height <- args[[1]]
-
-  # Only apply sorting if height is a matrix with row/column names (dodged bars)
-  if (is.matrix(height) && !is.null(rownames(height)) && !is.null(colnames(height))) {
-    # Sort fill values (rows) to A,B,C order for consistent visual ordering
-    sorted_fill_values <- sort(rownames(height))
-
-    sorted_x_values <- sort(colnames(height))
-
-    # Reorder matrix according to sorted values
-    reordered_height <- height[sorted_fill_values, sorted_x_values, drop = FALSE]
-
-    args[[1]] <- reordered_height
-
-    if ("names.arg" %in% names(args)) {
-      original_indices <- match(sorted_x_values, colnames(height))
-      args$names.arg <- args$names.arg[original_indices]
-    }
-  }
-
-  args
-}
-
 
 #' Restore original functions
 #'
@@ -1244,4 +1630,77 @@ clear_plot_calls <- function(device_id = grDevices::dev.cur()) {
 #' @keywords internal
 is_patching_active <- function() {
   isTRUE(.maidr_patching_env$.patching_active)
+}
+
+
+#' Note the random state a Base R call starts from
+#'
+#' Called by every recording wrapper before it draws (`ensure_maidr_device()`),
+#' as `note_knit_call_start()` is, and read by `log_plot_call_to_device()`
+#' once the call has drawn: the one place every wrapper passes through before
+#' the original function runs, so none can record a call without it.
+#'
+#' @return NULL (invisible)
+#' @keywords internal
+#' @noRd
+note_call_random_state <- function() {
+  .maidr_call_start$rng_state <- recorded_random_state()
+  invisible(NULL)
+}
+
+#' The state of R's random number generator, if it has one
+#'
+#' `.Random.seed` in the global environment, or NULL before anything in the
+#' session has drawn a random number.
+#'
+#' @return An integer vector, or NULL
+#' @keywords internal
+#' @noRd
+recorded_random_state <- function() {
+  get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+}
+
+#' Evaluate an expression from a recorded random state, then put the
+#' caller's back
+#'
+#' A chart that draws random numbers -- `wordcloud()` places its words at
+#' random angles, `stripchart(method = "jitter")` jitters its points -- is
+#' drawn again when maidr exports it. Drawn from whatever state the session
+#' had by then, it came out differently from the chart the reader was shown,
+#' and differently again on each save. From the state the call started from,
+#' it is the same chart.
+#'
+#' The caller's state is restored afterwards, so exporting a chart does not
+#' move the session's random numbers on, which would change what a script's
+#' `set.seed()` gives every call after it.
+#'
+#' A call made before anything in the session drew a random number has no
+#' state to record: R makes one, from the clock, as the call draws its first.
+#' Such a call is drawn again from whatever state the session has then, as
+#' every call was before; `set.seed()` before it makes it reproducible.
+#'
+#' A call whose own arguments draw random numbers, `wordcloud(w, rpois(5,
+#' 9))`, drew them before the chart did; replayed, those arguments are the
+#' values already drawn, so the chart starts a few draws earlier than it did
+#' and may differ, as before.
+#'
+#' @param state The recorded `.Random.seed`
+#' @param expr The expression, evaluated lazily
+#' @return The value of `expr`
+#' @keywords internal
+#' @noRd
+with_random_state <- function(state, expr) {
+  previous <- recorded_random_state()
+  on.exit(
+    if (is.null(previous)) {
+      if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+        rm(".Random.seed", envir = globalenv())
+      }
+    } else {
+      assign(".Random.seed", previous, envir = globalenv())
+    },
+    add = TRUE
+  )
+  assign(".Random.seed", state, envir = globalenv())
+  expr
 }

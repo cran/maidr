@@ -25,32 +25,32 @@ The directory, invisibly.
 \description{
 maidr.js drives a \href{https://maidr.ai/docs/TACTILE_DISPLAY.html}{DotPad tactile display}
 through the vendor's SDK, which it does not bundle: the braille engine
-inside it is a 14 MB liblouis build, and every document would carry it for
-the few readers who own the device. By default maidr.js imports the
+and tables inside it would add a large download to every document, even
+for readers who do not use a DotPad. By default maidr.js imports the
 vendor's published copy from jsDelivr, pinned to a commit, the first time
 a DotPad is connected -- the one path an offline document
 (\code{use_cdn = FALSE}) still takes to the network.
 }
 \details{
-This fetches that pinned copy once -- the module, the liblouis build, and
-the LGPL licence text and wrapper sources the vendor asks redistributors to
-keep beside it -- verifying every file against its recorded size and
-digests (MD5, and SHA-256 on R 4.5 or later), and writes a \code{manifest.json}
-beside them naming the commit they came from.
+This fetches that pinned copy once -- the module, the braille engine and
+its tables, and their licence notices and build information -- verifying
+every file against its recorded size and digests (MD5, and SHA-256 on
+R 4.5 or later), and writes a \code{manifest.json} beside them naming the
+commit they came from.
 From then on \code{\link[=show]{show()}} and \code{\link[=save_html]{save_html()}} copy it into \verb{lib/dotpad-sdk-<version>/}
 next to every \code{use_cdn = FALSE} document and tell maidr.js where it is, so
 a reader connects a DotPad without the network. A file already present and
 correct is left alone, so a second call costs nothing.
 
-A page served from somewhere else -- an intranet host, or a knitr document,
-whose charts live in \code{srcdoc} frames with no base URL for a relative path
-to resolve against -- names its copy by URL instead, through the options
-\code{maidr.dotpad_sdk_url} and \code{maidr.dotpad_asset_base_url}; see
-\link{maidr-options}. A configured URL wins over a downloaded copy.
+A page served from somewhere else -- an intranet host, or a knitted
+document, which does not carry the downloaded copy -- names its copy by
+URL instead, through the options \code{maidr.dotpad_sdk_url} and
+\code{maidr.dotpad_asset_base_url}; see \link{maidr-options}. A configured URL wins
+over a downloaded copy.
 }
 \examples{
 \dontrun{
-maidr_download_dotpad_sdk() # about 14 MB, once
+maidr_download_dotpad_sdk() # once, into a per-user cache
 save_html(p, "chart.html", use_cdn = FALSE) # carries the SDK in lib/
 }
 }

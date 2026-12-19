@@ -592,6 +592,34 @@ reorder_leaf_plot <- function(leaf_plot) {
   leaf_plot
 }
 
+#' The title, subtitle and caption of a patchwork composition
+#'
+#' `plot_annotation()` keeps them on the composition, in
+#' `patches$annotation`, and patchwork draws them over and under all its
+#' plots. Only the outermost composition's are drawn: those of a composition
+#' nested in it are not. A composition's `labels` are those of the plot
+#' added last, whose title is drawn over that plot alone.
+#'
+#' @param plot A patchwork composition
+#' @return A list of `title`, `subtitle` and `caption`, each one non-empty
+#'   string or NULL
+#' @keywords internal
+patchwork_annotation_text <- function(plot) {
+  annotation <- tryCatch(plot$patches$annotation, error = function(e) NULL)
+  one_string <- function(value) {
+    # Plotmath, as `plot_annotation(title = expression(beta^2))`, as written
+    value <- plotmath_text(value)
+    if (is.character(value) && length(value) == 1L && !is.na(value) && nzchar(value)) {
+      value
+    }
+  }
+  list(
+    title = one_string(annotation$title),
+    subtitle = one_string(annotation$subtitle),
+    caption = one_string(annotation$caption)
+  )
+}
+
 #' Extract layout from a single leaf ggplot
 #'
 #' Mirrors the single-plot path in \code{Ggplot2PlotOrchestrator}: labels are
@@ -606,16 +634,18 @@ reorder_leaf_plot <- function(leaf_plot) {
 extract_leaf_plot_layout <- function(leaf_plot, leaf_built = NULL) {
   built_labels <- if (!is.null(leaf_built)) leaf_built$plot$labels else NULL
 
-  # Extract x label: built labels, then user labels, then mapping
-  x_label <- built_labels$x
+  # Extract x label: the scale's name, then built labels, then user labels,
+  # then mapping
+  x_label <- axis_scale_title(leaf_built, "x") %||% built_labels$x
   if (is.null(x_label)) x_label <- leaf_plot$labels$x
   if (is.null(x_label) && !is.null(leaf_plot$mapping$x)) {
     x_label <- rlang::as_label(leaf_plot$mapping$x)
   }
   if (is.null(x_label)) x_label <- ""
 
-  # Extract y label: built labels, then user labels, then mapping
-  y_label <- built_labels$y
+  # Extract y label: the scale's name, then built labels, then user labels,
+  # then mapping
+  y_label <- axis_scale_title(leaf_built, "y") %||% built_labels$y
   if (is.null(y_label)) y_label <- leaf_plot$labels$y
   if (is.null(y_label) && !is.null(leaf_plot$mapping$y)) {
     y_label <- rlang::as_label(leaf_plot$mapping$y)
@@ -624,6 +654,8 @@ extract_leaf_plot_layout <- function(leaf_plot, leaf_built = NULL) {
 
   plot_title <- built_labels$title
   if (is.null(plot_title)) plot_title <- leaf_plot$labels$title
+  # Read as written where it is plotmath, as the single plot's is
+  plot_title <- plotmath_text(plot_title)
 
   list(
     title = if (!is.null(plot_title)) plot_title else "",
@@ -755,9 +787,12 @@ process_patchwork_panel <- function(leaf_plot, panel_name, panel_index, row, col
           # scale's number format per axis, then hold the result to the
           # canonical {x,y,z} contract.
           sub_axes <- if (!is.null(sub$axes)) sub$axes else leaf_axes
-          if (!is.null(leaf_format)) {
-            sub_axes <- attach_axis_format(sub_axes, "x", leaf_format$x)
-            sub_axes <- attach_axis_format(sub_axes, "y", leaf_format$y)
+          sub_format <- layer_format_config(
+            leaf_format, leaf_plot, if (!is.null(sub$type)) sub$type else layer_type
+          )
+          if (!is.null(sub_format)) {
+            sub_axes <- attach_axis_format(sub_axes, "x", sub_format$x)
+            sub_axes <- attach_axis_format(sub_axes, "y", sub_format$y)
           }
           validate_axes(sub_axes, context = "patchwork subplot")
 
@@ -808,7 +843,7 @@ process_patchwork_panel <- function(leaf_plot, panel_name, panel_index, row, col
   # candlestick) should be merged into a single multi-series line layer so
   # the JS frontend announces them as one "multiline" layer (matching
   # py-maidr's behaviour) rather than N separate layers.
-  collapse_lines_to_multiseries(panel)
+  collapse_lines_to_multiseries(panel, leaf_axes)
 }
 
 # ==============================================================================
@@ -863,12 +898,16 @@ is_volume_only_bar_panel <- function(panel) {
 #' multi-series line layer entry. Other layers are left untouched.
 #'
 #' The first line layer's id, title, and axes are preserved; data and
-#' selectors are concatenated across all line layers.
+#' selectors are concatenated across all line layers. An axis the line layers
+#' name differently is named by the panel's axis title instead (see
+#' [merge_line_layers()]).
 #'
 #' @param panel A processed panel list with $id and $layers
+#' @param axes The panel's axis titles, as a layout carries them, or NULL to
+#'   keep the first line layer's names whatever the others say
 #' @return Panel with line layers merged
 #' @keywords internal
-collapse_lines_to_multiseries <- function(panel) {
+collapse_lines_to_multiseries <- function(panel, axes = NULL) {
   if (is.null(panel) || is.null(panel$layers) || length(panel$layers) < 2) {
     return(panel)
   }
@@ -883,7 +922,7 @@ collapse_lines_to_multiseries <- function(panel) {
   }
 
   line_layers <- layers[is_line]
-  merged_line <- merge_line_layers(line_layers)
+  merged_line <- merge_line_layers(line_layers, axes)
 
   # Rebuild layers list: keep non-line layers in their original order,
   # insert the merged line layer at the position of the first line layer.
@@ -920,9 +959,28 @@ collapse_lines_to_multiseries <- function(panel) {
 #' is why the trim below stays. There is deliberately no pad: a short
 #' list fails that precondition and the frontend drops the layer's highlight
 #' rather than aiming it at the wrong curve.
+#'
+#' The merged layer is read under one name per axis. When the line layers were
+#' named differently -- `geom_line(aes(y = sales)) + geom_line(aes(y = target))`
+#' -- none of their names describes every series, and the panel's axis title
+#' does (#349).
+#'
+#' @param line_layers The line layer entries, in panel order
+#' @param axes The panel's axis titles, or NULL to keep the first layer's names
 #' @keywords internal
-merge_line_layers <- function(line_layers) {
+merge_line_layers <- function(line_layers, axes = NULL) {
   first <- line_layers[[1]]
+
+  merged_axes <- first$axes
+  for (axis in intersect(c("x", "y"), names(merged_axes))) {
+    title <- extract_axis_label(axes[[axis]], default = "")
+    names_given <- unique(vapply(line_layers, function(l) {
+      extract_axis_label(l$axes[[axis]], default = "")
+    }, character(1)))
+    if (length(names_given) > 1 && nzchar(title)) {
+      merged_axes[[axis]]$label <- title
+    }
+  }
 
   combined_data <- list()
   all_selectors <- list()
@@ -974,7 +1032,7 @@ merge_line_layers <- function(line_layers) {
     id = first$id,
     type = "line",
     title = first$title,
-    axes = first$axes,
+    axes = merged_axes,
     data = combined_data,
     selectors = unique_selectors
   )

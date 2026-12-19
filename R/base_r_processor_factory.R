@@ -42,6 +42,12 @@ BaseRProcessorFactory <- R6::R6Class(
         # `monthplot()` draws.
         "subseries" = BaseRSubseriesLayerProcessor$new(layer_info),
         "step" = BaseRStepLayerProcessor$new(layer_info),
+        # `plot()` of a ROCR `performance` object: its curves read from the
+        # object, a `pr_curve` when ROCR titles them Recall and Precision.
+        "rocr_performance" = BaseRRocrPerformanceLayerProcessor$new(layer_info),
+        # `plot()` of a survival `survfit` object: one Kaplan-Meier curve
+        # per stratum, read from the object.
+        "survival" = BaseRSurvfitLayerProcessor$new(layer_info),
         "lollipop" = BaseRSpikeLayerProcessor$new(layer_info),
         # The same spikes, drawn per lag rather than per observation. The
         # separate name routes it to the subclass that replays the recorded
@@ -114,6 +120,8 @@ BaseRProcessorFactory <- R6::R6Class(
         "heat" = BaseRHeatmapLayerProcessor$new(layer_info),
         "contour" = BaseRContourLayerProcessor$new(layer_info),
         "candlestick" = BaseRCandlestickLayerProcessor$new(layer_info),
+        # `plot()` of a directed igraph object.
+        "directed_graph" = BaseRDirectedGraphLayerProcessor$new(layer_info),
         # For unknown types, use the generic processor
         BaseRUnknownLayerProcessor$new(layer_info)
       )
@@ -133,6 +141,8 @@ BaseRProcessorFactory <- R6::R6Class(
         "interaction",
         "subseries",
         "step",
+        "rocr_performance",
+        "survival",
         "lollipop",
         "correlogram",
         "point",
@@ -172,6 +182,7 @@ BaseRProcessorFactory <- R6::R6Class(
         # adapter; the list had simply not been kept in step with the switch.
         "violin",
         "pairs",
+        "directed_graph",
         "unknown"
       )
     },

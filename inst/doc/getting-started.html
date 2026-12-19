@@ -348,7 +348,8 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 <p><strong>MAIDR</strong> (Multimodal Access and Interactive Data
 Representation) is an R package that makes data visualizations
 accessible to users with visual impairments. It converts ggplot2 and
-Base R plots into interactive, accessible formats with:</p>
+Base R plots, and experimentally lattice charts, into interactive,
+accessible formats with:</p>
 <ul>
 <li><strong>Keyboard navigation</strong> - Explore data using arrow
 keys</li>
@@ -441,18 +442,38 @@ takes. Printing a ggplot2 object, by typing <code>p</code> or
 <code>print(p)</code>, opens it in the maidr viewer;
 <code>show(p)</code> is the explicit form. Base R plotting calls are
 recorded, and <code>show()</code> with no argument opens the recorded
-chart. <code>save_html()</code> writes either kind to a file.</li>
-<li><strong>R Markdown and Quarto.</strong> Call <code>maidr_on()</code>
-once in a setup chunk. It installs the knitr hooks that turn every plot
-the document draws into an accessible chart; <code>library(maidr)</code>
-alone does not install them.</li>
+chart. <code>save_html()</code> writes any of them to a file.</li>
+<li><strong>lattice.</strong> Printing a lattice chart opens the viewer
+too, through lattice’s own <code>print.function</code> option, which
+maidr sets once lattice is loaded. A print that shares its page with
+other charts (<code>split</code>, <code>position</code>,
+<code>more = TRUE</code>, <code>newpage = FALSE</code>), a print into a
+file device such as <code>pdf()</code> or <code>png()</code>, and
+<code>plot(p)</code>, which lattice does not route through that option,
+are drawn by lattice as before, and so is a chart maidr cannot
+read.</li>
+<li><strong>R Markdown and Quarto.</strong> <code>library(maidr)</code>
+in a setup chunk is enough. Every plot the document draws becomes an
+accessible chart in place of its figure: a chart a chunk returns, each
+chart it prints with <code>print(p)</code>, as in a loop, and each Base
+R chart, several to a chunk if need be. In HTML output the charts are
+part of the page, which loads maidr.js once, and the figures that stay
+images are recorded with svglite rather than png
+(<code>options(maidr.knitr_dev = FALSE)</code> keeps png). In PDF, Word,
+Markdown, EPUB and xaringan output the plots are knitr’s figures, as
+without maidr. Return a chart from a chunk or <code>print()</code> it:
+<code>show()</code> in a document opens a browser during the render and
+puts nothing in the page. <code>maidr_on()</code> in the setup chunk is
+no longer needed, and still works.</li>
 <li><strong>Shiny.</strong> Put <code>maidr_output()</code> in the UI
-and <code>render_maidr()</code> in the server; see
+and <code>render_maidr()</code> in the server, with its expression
+returning the ggplot2 or lattice chart rather than printing it; see
 <code>vignette(&quot;shiny-integration&quot;, package = &quot;maidr&quot;)</code>.</li>
 <li><strong>Turning it off.</strong> <code>maidr_off()</code> stops
 interception for the session and <code>maidr_on()</code> starts it
 again. <code>options(maidr.ggplot2 = FALSE)</code> leaves ggplot2
-printing alone, <code>options(maidr.base_r = FALSE)</code> stops
+printing alone, <code>options(maidr.lattice = FALSE)</code> leaves
+lattice printing alone, <code>options(maidr.base_r = FALSE)</code> stops
 recording Base R calls, and
 <code>options(maidr.auto_show = FALSE)</code>, in <code>.Rprofile</code>
 to make it permanent, turns everything off. See
@@ -463,9 +484,10 @@ copies of the Base R plotting functions, and of
 <code>library(maidr)</code>. Each records the call and passes through to
 the original, and <code>show()</code> hands anything that is not a plot
 back to <code>methods::show()</code>. In a script or a package call
-<code>maidr::show()</code> by name, and attach vioplot, wordcloud or
-quantmod <em>before</em> maidr, or their own functions mask the wrappers
-and their charts go unrecorded. See <a href="https://r.maidr.ai/reference/base-r-wrappers.html"><code>?&quot;base-r-wrappers&quot;</code></a>.</li>
+<code>maidr::show()</code> by name, and attach vioplot, wordcloud,
+quantmod or ROCR <em>before</em> maidr, or their own functions mask the
+wrappers and their charts go unrecorded – ROCR’s <code>plot()</code>
+masks maidr’s for every chart, not only its own. See <a href="https://r.maidr.ai/reference/base-r-wrappers.html"><code>?&quot;base-r-wrappers&quot;</code></a>.</li>
 </ul>
 </div>
 <div id="interactive-htmlwidgets-plotly-highcharter-and-echarts4r" class="section level2">
@@ -498,6 +520,59 @@ this document, and Shiny, where a re-rendered chart is read again.</p>
 needs to highlight the mark being read. While an echarts4r chart shows
 its legend, the visual highlight is off; audio, text and braille are not
 affected.</p>
+<p>A fan chart drawn in echarts4r – a median line, and each band an area
+of its width stacked on an invisible line at its lower edge – is read as
+a percentile band once
+<code>maidr_htmlwidget(percentile_bands = )</code> names the median’s
+series, each band’s filled series and the quantiles of its edges, as
+fractions. It needs maidr.js 4.15.0 or later, the version bundled with
+this package; see <code>?maidr_htmlwidget</code>.</p>
+</div>
+<div id="lattice-charts-experimental" class="section level2">
+<h2>lattice Charts [experimental]</h2>
+<p>A chart drawn by lattice’s own high-level functions –
+<code>barchart()</code>, <code>histogram()</code>,
+<code>xyplot()</code>, <code>bwplot()</code>, <code>levelplot()</code>,
+<code>contourplot()</code>, <code>densityplot()</code>,
+<code>dotplot()</code>, <code>stripplot()</code>, <code>qqmath()</code>
+and <code>qq()</code> – is read as a layer type maidr already knows, and
+used the way a ggplot2 object is. Every lattice reading is experimental:
+none has been through a user study, and each may change without a
+deprecation period.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="fu">library</span>(lattice)</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a></span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">bwplot</span>(voice.part <span class="sc">~</span> height,</span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>  <span class="at">data =</span> singer,</span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>  <span class="at">xlab =</span> <span class="st">&quot;Height (inches)&quot;</span>,</span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>  <span class="at">main =</span> <span class="st">&quot;Heights of Singers by Voice Part&quot;</span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>)</span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a></span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="co"># Printing the chart opens it in the maidr viewer, as a ggplot2 object does</span></span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>p</span>
+<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a></span>
+<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="co"># show() is the explicit form; save_html() writes it to a file</span></span>
+<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a><span class="fu">show</span>(p)</span>
+<span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;singer_heights.html&quot;</span>)</span></code></pre></div>
+<p>A conditioned chart is read one panel at a time. Each panel is a
+subplot of its own, named after its strip: the chart opens a level above
+its panels, where the arrow keys choose one, <strong>Enter</strong> goes
+into it and <strong>Escape</strong> comes back out.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="fu">xyplot</span>(mpg <span class="sc">~</span> wt <span class="sc">|</span> <span class="fu">factor</span>(cyl),</span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>  <span class="at">data =</span> mtcars,</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>  <span class="at">layout =</span> <span class="fu">c</span>(<span class="dv">3</span>, <span class="dv">1</span>),</span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>  <span class="at">xlab =</span> <span class="st">&quot;Weight (1000 lbs)&quot;</span>,</span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>  <span class="at">ylab =</span> <span class="st">&quot;Miles per Gallon&quot;</span></span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>)</span></code></pre></div>
+<p>In R Markdown and Quarto, a lattice chart a chunk returns, as above,
+and one it prints with <code>print(p)</code>, as in a loop, are both
+accessible charts, each in place of its own figure. A print that shares
+its page with other charts (<code>split</code>, <code>position</code>,
+<code>more = TRUE</code>) stays lattice’s figure. A chart maidr cannot
+read, such as <code>cloud()</code>, <code>splom()</code> or one drawn
+with a panel function of your own, is drawn by lattice as before, and
+<code>save_html()</code> saves it as a static image. The <a href="https://r.maidr.ai/articles/examples-lattice.html">lattice
+examples</a> show every chart maidr reads from lattice.</p>
 </div>
 <div id="offline-vs-cdn-usage" class="section level2">
 <h2>Offline vs CDN Usage</h2>
@@ -506,30 +581,32 @@ bundled MAIDR.js library, so the result works offline.
 <code>save_html()</code> writes the library to a <code>lib/</code>
 folder beside the file, and the two have to be shared together (zip the
 folder that holds both): an <code>.html</code> sent on its own loads no
-MAIDR.js and shows a plain, inaccessible chart. Widgets, knitr documents
-and Shiny apps auto-detect internet availability and use the CDN when
-online. You can control this behavior with the <code>use_cdn</code>
-parameter:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(mtcars, <span class="fu">aes</span>(<span class="at">x =</span> <span class="fu">factor</span>(cyl), <span class="at">y =</span> mpg)) <span class="sc">+</span></span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>  <span class="fu">geom_bar</span>(<span class="at">stat =</span> <span class="st">&quot;identity&quot;</span>)</span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a></span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a><span class="co"># Default - bundled files, works offline</span></span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a><span class="fu">show</span>(p)</span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a></span>
-<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="co"># Force CDN (requires internet when viewing; loads the latest MAIDR.js)</span></span>
-<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="fu">show</span>(p, <span class="at">use_cdn =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a></span>
-<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="co"># Force bundled/local files (works offline)</span></span>
-<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a><span class="fu">show</span>(p, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
+MAIDR.js and shows a plain, inaccessible chart. A knitted R Markdown or
+Quarto page also uses the bundled library, once for all its charts, from
+its <code>_files</code> folder or embedded in a
+<code>self_contained</code> page. Widgets and Shiny apps auto-detect
+internet availability and use the CDN when online. You can control this
+behavior with the <code>use_cdn</code> parameter:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a></span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(mtcars, <span class="fu">aes</span>(<span class="at">x =</span> <span class="fu">factor</span>(cyl), <span class="at">y =</span> mpg)) <span class="sc">+</span></span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>  <span class="fu">geom_bar</span>(<span class="at">stat =</span> <span class="st">&quot;identity&quot;</span>)</span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a></span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="co"># Default - bundled files, works offline</span></span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="fu">show</span>(p)</span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a></span>
+<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a><span class="co"># Force CDN (requires internet when viewing; loads the latest MAIDR.js)</span></span>
+<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a><span class="fu">show</span>(p, <span class="at">use_cdn =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a></span>
+<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a><span class="co"># Force bundled/local files (works offline)</span></span>
+<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a><span class="fu">show</span>(p, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
 <p>The same parameter works with <code>save_html()</code>:</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="co"># One self-contained file; needs internet whenever it is viewed</span></span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_cdn.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a></span>
-<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a><span class="co"># The file plus a lib/ folder beside it; works offline</span></span>
-<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_offline.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="co"># One self-contained file; needs internet whenever it is viewed</span></span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_cdn.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co"># The file plus a lib/ folder beside it; works offline</span></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_offline.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
 <p>The CDN paths load the <strong>latest published MAIDR.js</strong>,
 not the copy bundled with the package, the same as the Python binding.
 The first CDN document in an R session asks jsDelivr (falling back to
@@ -542,14 +619,14 @@ request at all.</p>
 <p>To load a fixed version from the CDN instead, pin it with an option
 or the <code>MAIDR_CDN_VERSION</code> environment variable (the option
 wins). A pinned document makes no lookup:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="co"># The version bundled with this package</span></span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="st">&quot;bundled&quot;</span>)</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a><span class="co"># A particular release</span></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="st">&quot;4.9.0&quot;</span>)</span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a></span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="co"># Back to the latest</span></span>
-<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="cn">NULL</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="co"># The version bundled with this package</span></span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="st">&quot;bundled&quot;</span>)</span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="co"># A particular release</span></span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="st">&quot;4.9.0&quot;</span>)</span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a></span>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a><span class="co"># Back to the latest</span></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.cdn_version =</span> <span class="cn">NULL</span>)</span></code></pre></div>
 <p><code>maidr.cdn_timeout</code> (or <code>MAIDR_CDN_TIMEOUT</code>)
 changes the time allowed for the lookup. See
 <code>?&quot;maidr-options&quot;</code> for the details.</p>
@@ -565,23 +642,34 @@ newest MAIDR.js without updating the R package</p>
 <div id="the-dotpad-sdk" class="section level3">
 <h3>The DotPad SDK</h3>
 <p>One thing an offline document still fetches: the SDK for the <a href="https://maidr.ai/docs/TACTILE_DISPLAY.html">DotPad tactile
-display</a>. maidr.js does not bundle it (its licence does not permit
-redistribution) and imports the vendor’s copy from jsDelivr the first
-time a reader connects a DotPad. The document renders, sonifies and
-brailles without the network; only that first connect needs it.</p>
-<p>To keep the DotPad offline as well, serve the SDK yourself and tell
-maidr where it is before rendering. Options and environment variables of
-the same names both work; an option wins when both are set:</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="fu">options</span>(</span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  <span class="at">maidr.dotpad_sdk_url =</span> <span class="st">&quot;https://intranet.example/dotpad/DotPadSDK-3.0.3.js&quot;</span>,</span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="co"># Only if the braille engine (liblouis) is not in lib/ beside the module</span></span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>  <span class="at">maidr.dotpad_asset_base_url =</span> <span class="st">&quot;https://intranet.example/dotpad/lib/&quot;</span></span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>)</span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a></span>
-<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_offline.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
+display</a>. maidr.js does not bundle it: its braille engine and tables
+come to about 14 MB, which every document would carry for the few
+readers with a DotPad. This package does not include it either. The
+first time a reader connects a DotPad, maidr.js imports the SDK from
+jsDelivr, which serves Dot Inc.’s files from the MAIDR project’s mirror,
+<code>xability/dotpad-sdk-guide</code>, pinned to a commit. The document
+renders, sonifies and brailles without the network; only that first
+connect needs it.</p>
+<p>To keep the DotPad offline as well, run
+<code>maidr_download_dotpad_sdk()</code> once: every
+<code>use_cdn = FALSE</code> document then carries the SDK in its
+<code>lib/</code> folder. Or serve the SDK yourself and tell maidr where
+it is before rendering. If you serve it, keep
+<code>LIBLOUIS-COPYING.LESSER</code>, <code>MORPHOBR-NOTICE.txt</code>
+and <code>build-manifest.json</code> in <code>lib/</code> beside the
+engine, as Dot Inc.’s SDK guide asks of anyone who redistributes it.
+Options and environment variables of the same names both work; an option
+wins when both are set:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="fu">options</span>(</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  <span class="at">maidr.dotpad_sdk_url =</span> <span class="st">&quot;https://intranet.example/dotpad/DotPadSDK-3.0.5.js&quot;</span>,</span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>  <span class="co"># Only if the braille engine and its tables are not in lib/ beside the module</span></span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>  <span class="at">maidr.dotpad_asset_base_url =</span> <span class="st">&quot;https://intranet.example/dotpad/lib/&quot;</span></span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>)</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a></span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot_offline.html&quot;</span>, <span class="at">use_cdn =</span> <span class="cn">FALSE</span>)</span></code></pre></div>
 <p>Every document maidr produces (<code>show()</code>,
-<code>save_html()</code>, widgets, knitr and Shiny) then declares
-<code>window.MAIDR_DOTPAD_SDK_URL</code> and
+<code>save_html()</code>, widgets, R Markdown and Quarto documents, and
+Shiny) then declares <code>window.MAIDR_DOTPAD_SDK_URL</code> and
 <code>window.MAIDR_DOTPAD_ASSET_BASE_URL</code> ahead of maidr.js, and
 the CDN is never asked for the SDK. See <code>?&quot;maidr-options&quot;</code>
 for the details.</p>
@@ -611,12 +699,14 @@ for the details.</p>
 </tr>
 <tr class="even">
 <td><strong>Left / Right</strong></td>
-<td>Move between data points</td>
+<td>Move between data points, or along the sections of a horizontal box
+plot</td>
 </tr>
 <tr class="odd">
 <td><strong>Up / Down</strong></td>
-<td>Move between series, stacked segments, heat map rows or box plot
-sections, on a chart that has them</td>
+<td>Move between series, stacked segments or heat map rows, along the
+sections of a vertical box plot, or between the categories of a
+horizontal chart, on a chart that has them</td>
 </tr>
 <tr class="even">
 <td><strong>Page Up / Page Down</strong></td>
@@ -661,6 +751,23 @@ sections, on a chart that has them</td>
 command palette, settings and the AI chat, is on the <a href="https://maidr.ai/docs/CONTROLS.html">MAIDR controls reference</a>.
 <!-- maidr-keys:end --></p>
 </div>
+<div id="pointer-and-hover-mode" class="section level3">
+<h3>Pointer and Hover Mode</h3>
+<p>Moving the pointer over a chart moves the reader’s position with it,
+and the highlight, sound and announcement follow. A chart can start with
+another hover mode: <code>&quot;click&quot;</code> moves the reader only where
+they click, and <code>&quot;off&quot;</code> leaves the pointer out of it, so only
+the keyboard moves them. Readers can change it in the settings, and a
+reader who has keeps theirs.</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="fu">show</span>(p, <span class="at">hover_mode =</span> <span class="st">&quot;click&quot;</span>)</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a><span class="fu">save_html</span>(p, <span class="st">&quot;plot.html&quot;</span>, <span class="at">hover_mode =</span> <span class="st">&quot;off&quot;</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a></span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a><span class="co"># The default for every chart that sets none, documents included</span></span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a><span class="fu">options</span>(<span class="at">maidr.hover_mode =</span> <span class="st">&quot;click&quot;</span>)</span></code></pre></div>
+<p>maidr.js reads the hover mode from 4.15.0, the version bundled with
+this package; an older one, which <code>maidr.cdn_version</code> can
+pin, ignores it.</p>
+</div>
 <div id="screen-reader-announcements" class="section level3">
 <h3>Screen Reader Announcements</h3>
 <p>MAIDR plots include:</p>
@@ -684,14 +791,18 @@ command palette, settings and the AI chat, is on the <a href="https://maidr.ai/d
 <div id="quarto-reveal.js-slides" class="section level2">
 <h2>Quarto reveal.js Slides</h2>
 <p>A <code>revealjs</code> deck needs nothing special from this package:
-call <code>maidr_on()</code> once in a setup chunk, as in any other
-Quarto or R Markdown document, and every plot the deck draws becomes an
-accessible MAIDR chart.</p>
+<code>library(maidr)</code> in a setup chunk, as in any other Quarto or
+R Markdown document, and every plot the deck draws becomes an accessible
+MAIDR chart on its slide.</p>
 <p>A chart on a <code>revealjs</code> slide is keyboard reachable on its
-own: <strong>Tab</strong> moves into it, the arrow keys explore it, and
-<strong>Shift+Tab</strong> hands focus back to the slide, so
-<strong>Space</strong> advances the deck again. None of that needs
-configuring.</p>
+own: <strong>Tab</strong> moves into it, and while it has the focus the
+arrow keys, <strong>Space</strong> and the deck’s other shortcuts go to
+the chart rather than to the deck, so exploring a chart never changes
+the slide. <strong>Shift+Tab</strong> leaves the chart, and the deck’s
+keys work again: <strong>Space</strong> advances it. None of that needs
+configuring. The same holds for the shortcuts of an ioslides or slidy
+deck, a bookdown book, a Quarto website’s search and a flexdashboard
+storyboard.</p>
 <p>What does need attention is a reveal.js behavior that has nothing to
 do with MAIDR. reveal.js keeps the slides on either side of the current
 one rendered so that transitions stay smooth, and marking them
@@ -709,20 +820,19 @@ time after reveal.js cuts one. Nothing will need to change in your deck
 when it does.</p>
 <p>Until then, <a href="https://github.com/mcanouil/quarto-revealjs-a11y">quarto-revealjs-a11y</a>
 does the same thing for a Quarto deck. Add it once per project:</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="ex">quarto</span> add mcanouil/quarto-revealjs-a11y</span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="ex">quarto</span> add mcanouil/quarto-revealjs-a11y</span></code></pre></div>
 <p>and enable it in the deck’s front matter:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="fu">format</span><span class="kw">:</span></span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="at">  </span><span class="fu">revealjs</span><span class="kw">:</span></span>
-<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a><span class="at">    </span><span class="fu">revealjs-plugins</span><span class="kw">:</span></span>
-<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> a11y</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">format</span><span class="kw">:</span></span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="at">  </span><span class="fu">revealjs</span><span class="kw">:</span></span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="at">    </span><span class="fu">revealjs-plugins</span><span class="kw">:</span></span>
+<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> a11y</span></span></code></pre></div>
 <p>Use <strong>0.2.3 or newer</strong>. Earlier versions took off-slide
 elements out of the tab order by setting <code>tabindex=&quot;-1&quot;</code> on
 them and could not find them again to put them back, which left the
 chart on the <em>current</em> slide unreachable as well.</p>
 <p>With the extension enabled, each slide gives one <strong>Tab</strong>
 to its own chart and <strong>Shift+Tab</strong> back out. The extension
-also adds a skip link ahead of the slides, so Shift+Tab lands there
-rather than on the slide element itself; either way
+also adds a skip link ahead of the slides. Either way
 <strong>Space</strong> still moves to the next slide.</p>
 </div>
 <div id="supported-plot-types" class="section level2">
@@ -780,12 +890,31 @@ name; a type with no mark is stable. Among them:</p>
 <li>ggplot2: area and stacked area charts [experimental], contour plots
 via <code>geom_contour()</code> [experimental], error bars
 [experimental], Gantt charts via <code>maidr_gantt()</code>
-[experimental], hexbin plots [experimental] and ROC curves via
-<code>maidr_roc()</code> [experimental]</li>
+[experimental], hexbin plots [experimental], ROC curves via
+<code>maidr_roc()</code> [experimental] and precision-recall curves via
+<code>maidr_pr_curve()</code> [experimental], volcano and Manhattan
+plots via <code>maidr_volcano()</code> and
+<code>maidr_manhattan()</code> [experimental], Kaplan-Meier curves via
+<code>maidr_survival()</code> [experimental] and percentile bands via
+<code>ggdist::stat_lineribbon()</code> or a <code>median_hilow</code>
+ribbon of <code>stat_summary()</code> [experimental] and directed graphs
+via <code>ggraph::ggraph()</code> [experimental]</li>
 <li>Base R: correlograms [experimental], Q-Q plots [experimental], radar
 charts via <code>stars()</code> [experimental], mosaic plots
 [experimental], violin plots via <code>vioplot::vioplot()</code>
-[experimental] and word clouds [experimental]</li>
+[experimental], word clouds [experimental] and precision-recall curves,
+a line titled Recall and Precision or ROCR’s
+<code>plot(performance(pred, &quot;prec&quot;, &quot;rec&quot;))</code> [experimental]</li>
+<li>lattice, where every reading is experimental: bar charts via
+<code>barchart()</code> [experimental], histograms via
+<code>histogram()</code> [experimental], scatter, line and step plots
+via <code>xyplot()</code> [experimental], box plots via
+<code>bwplot()</code> [experimental], heat maps via
+<code>levelplot()</code> [experimental], contour plots via
+<code>contourplot()</code> [experimental], density curves via
+<code>densityplot()</code> [experimental], dot plots via
+<code>dotplot()</code> [experimental] and conditioned multi-panel charts
+[experimental]</li>
 </ul>
 <p>The full list is under “Experimental Plot Types” in the <a href="https://r.maidr.ai/#experimental-plot-types">README</a>.</p>
 </div>
@@ -805,71 +934,71 @@ Integration</a></strong> - Use MAIDR in Shiny apps</li>
 <h2>Example Gallery</h2>
 <div id="histogram" class="section level3">
 <h3>Histogram</h3>
-<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
-<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a></span>
-<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a><span class="co"># Normal distribution</span></span>
-<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>hist_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">values =</span> <span class="fu">rnorm</span>(<span class="dv">1000</span>, <span class="at">mean =</span> <span class="dv">100</span>, <span class="at">sd =</span> <span class="dv">15</span>))</span>
-<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a></span>
-<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(hist_data, <span class="fu">aes</span>(<span class="at">x =</span> values)) <span class="sc">+</span></span>
-<span id="cb11-8"><a href="#cb11-8" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">30</span>, <span class="at">fill =</span> <span class="st">&quot;skyblue&quot;</span>, <span class="at">color =</span> <span class="st">&quot;black&quot;</span>) <span class="sc">+</span></span>
-<span id="cb11-9"><a href="#cb11-9" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
-<span id="cb11-10"><a href="#cb11-10" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Distribution of Test Scores&quot;</span>,</span>
-<span id="cb11-11"><a href="#cb11-11" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Score&quot;</span>,</span>
-<span id="cb11-12"><a href="#cb11-12" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Frequency&quot;</span></span>
-<span id="cb11-13"><a href="#cb11-13" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb11-14"><a href="#cb11-14" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
-<span id="cb11-15"><a href="#cb11-15" tabindex="-1"></a></span>
-<span id="cb11-16"><a href="#cb11-16" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a><span class="co"># Normal distribution</span></span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a>hist_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">values =</span> <span class="fu">rnorm</span>(<span class="dv">1000</span>, <span class="at">mean =</span> <span class="dv">100</span>, <span class="at">sd =</span> <span class="dv">15</span>))</span>
+<span id="cb14-6"><a href="#cb14-6" tabindex="-1"></a></span>
+<span id="cb14-7"><a href="#cb14-7" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(hist_data, <span class="fu">aes</span>(<span class="at">x =</span> values)) <span class="sc">+</span></span>
+<span id="cb14-8"><a href="#cb14-8" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">30</span>, <span class="at">fill =</span> <span class="st">&quot;skyblue&quot;</span>, <span class="at">color =</span> <span class="st">&quot;black&quot;</span>) <span class="sc">+</span></span>
+<span id="cb14-9"><a href="#cb14-9" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
+<span id="cb14-10"><a href="#cb14-10" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Distribution of Test Scores&quot;</span>,</span>
+<span id="cb14-11"><a href="#cb14-11" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Score&quot;</span>,</span>
+<span id="cb14-12"><a href="#cb14-12" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Frequency&quot;</span></span>
+<span id="cb14-13"><a href="#cb14-13" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb14-14"><a href="#cb14-14" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
+<span id="cb14-15"><a href="#cb14-15" tabindex="-1"></a></span>
+<span id="cb14-16"><a href="#cb14-16" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
 </div>
 <div id="scatter-plot" class="section level3">
 <h3>Scatter Plot</h3>
-<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
-<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a></span>
-<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="co"># Create sample data</span></span>
-<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a>scatter_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>  <span class="at">height =</span> <span class="fu">rnorm</span>(<span class="dv">50</span>, <span class="dv">170</span>, <span class="dv">10</span>),</span>
-<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a>  <span class="at">weight =</span> <span class="fu">rnorm</span>(<span class="dv">50</span>, <span class="dv">70</span>, <span class="dv">8</span>),</span>
-<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a>  <span class="at">gender =</span> <span class="fu">sample</span>(<span class="fu">c</span>(<span class="st">&quot;Male&quot;</span>, <span class="st">&quot;Female&quot;</span>), <span class="dv">50</span>, <span class="at">replace =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a>)</span>
-<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a></span>
-<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(scatter_data, <span class="fu">aes</span>(<span class="at">x =</span> height, <span class="at">y =</span> weight, <span class="at">color =</span> gender)) <span class="sc">+</span></span>
-<span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">size =</span> <span class="dv">3</span>, <span class="at">alpha =</span> <span class="fl">0.7</span>) <span class="sc">+</span></span>
-<span id="cb12-13"><a href="#cb12-13" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
-<span id="cb12-14"><a href="#cb12-14" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Height vs Weight&quot;</span>,</span>
-<span id="cb12-15"><a href="#cb12-15" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Height (cm)&quot;</span>,</span>
-<span id="cb12-16"><a href="#cb12-16" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Weight (kg)&quot;</span></span>
-<span id="cb12-17"><a href="#cb12-17" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb12-18"><a href="#cb12-18" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
-<span id="cb12-19"><a href="#cb12-19" tabindex="-1"></a></span>
-<span id="cb12-20"><a href="#cb12-20" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a></span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a><span class="co"># Create sample data</span></span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a>scatter_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a>  <span class="at">height =</span> <span class="fu">rnorm</span>(<span class="dv">50</span>, <span class="dv">170</span>, <span class="dv">10</span>),</span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a>  <span class="at">weight =</span> <span class="fu">rnorm</span>(<span class="dv">50</span>, <span class="dv">70</span>, <span class="dv">8</span>),</span>
+<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a>  <span class="at">gender =</span> <span class="fu">sample</span>(<span class="fu">c</span>(<span class="st">&quot;Male&quot;</span>, <span class="st">&quot;Female&quot;</span>), <span class="dv">50</span>, <span class="at">replace =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a>)</span>
+<span id="cb15-10"><a href="#cb15-10" tabindex="-1"></a></span>
+<span id="cb15-11"><a href="#cb15-11" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(scatter_data, <span class="fu">aes</span>(<span class="at">x =</span> height, <span class="at">y =</span> weight, <span class="at">color =</span> gender)) <span class="sc">+</span></span>
+<span id="cb15-12"><a href="#cb15-12" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">size =</span> <span class="dv">3</span>, <span class="at">alpha =</span> <span class="fl">0.7</span>) <span class="sc">+</span></span>
+<span id="cb15-13"><a href="#cb15-13" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
+<span id="cb15-14"><a href="#cb15-14" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Height vs Weight&quot;</span>,</span>
+<span id="cb15-15"><a href="#cb15-15" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Height (cm)&quot;</span>,</span>
+<span id="cb15-16"><a href="#cb15-16" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Weight (kg)&quot;</span></span>
+<span id="cb15-17"><a href="#cb15-17" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb15-18"><a href="#cb15-18" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
+<span id="cb15-19"><a href="#cb15-19" tabindex="-1"></a></span>
+<span id="cb15-20"><a href="#cb15-20" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
 </div>
 <div id="line-plot" class="section level3">
 <h3>Line Plot</h3>
-<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
-<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a></span>
-<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="co"># Time series data</span></span>
-<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a>months <span class="ot">&lt;-</span> month.abb[<span class="dv">1</span><span class="sc">:</span><span class="dv">12</span>]</span>
-<span id="cb13-6"><a href="#cb13-6" tabindex="-1"></a>temperature <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">5</span>, <span class="dv">7</span>, <span class="dv">12</span>, <span class="dv">18</span>, <span class="dv">22</span>, <span class="dv">26</span>, <span class="dv">28</span>, <span class="dv">27</span>, <span class="dv">23</span>, <span class="dv">17</span>, <span class="dv">11</span>, <span class="dv">6</span>)</span>
-<span id="cb13-7"><a href="#cb13-7" tabindex="-1"></a></span>
-<span id="cb13-8"><a href="#cb13-8" tabindex="-1"></a>temp_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb13-9"><a href="#cb13-9" tabindex="-1"></a>  <span class="at">Month =</span> <span class="fu">factor</span>(months, <span class="at">levels =</span> months),</span>
-<span id="cb13-10"><a href="#cb13-10" tabindex="-1"></a>  <span class="at">Temperature =</span> temperature</span>
-<span id="cb13-11"><a href="#cb13-11" tabindex="-1"></a>)</span>
-<span id="cb13-12"><a href="#cb13-12" tabindex="-1"></a></span>
-<span id="cb13-13"><a href="#cb13-13" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(temp_data, <span class="fu">aes</span>(<span class="at">x =</span> Month, <span class="at">y =</span> Temperature, <span class="at">group =</span> <span class="dv">1</span>)) <span class="sc">+</span></span>
-<span id="cb13-14"><a href="#cb13-14" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="at">color =</span> <span class="st">&quot;red&quot;</span>, <span class="at">linewidth =</span> <span class="fl">1.5</span>) <span class="sc">+</span></span>
-<span id="cb13-15"><a href="#cb13-15" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">color =</span> <span class="st">&quot;darkred&quot;</span>, <span class="at">size =</span> <span class="dv">3</span>) <span class="sc">+</span></span>
-<span id="cb13-16"><a href="#cb13-16" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
-<span id="cb13-17"><a href="#cb13-17" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Average Monthly Temperature&quot;</span>,</span>
-<span id="cb13-18"><a href="#cb13-18" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Month&quot;</span>,</span>
-<span id="cb13-19"><a href="#cb13-19" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Temperature (°C)&quot;</span></span>
-<span id="cb13-20"><a href="#cb13-20" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb13-21"><a href="#cb13-21" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
-<span id="cb13-22"><a href="#cb13-22" tabindex="-1"></a></span>
-<span id="cb13-23"><a href="#cb13-23" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a><span class="fu">library</span>(maidr)</span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a></span>
+<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a><span class="co"># Time series data</span></span>
+<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a>months <span class="ot">&lt;-</span> month.abb[<span class="dv">1</span><span class="sc">:</span><span class="dv">12</span>]</span>
+<span id="cb16-6"><a href="#cb16-6" tabindex="-1"></a>temperature <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">5</span>, <span class="dv">7</span>, <span class="dv">12</span>, <span class="dv">18</span>, <span class="dv">22</span>, <span class="dv">26</span>, <span class="dv">28</span>, <span class="dv">27</span>, <span class="dv">23</span>, <span class="dv">17</span>, <span class="dv">11</span>, <span class="dv">6</span>)</span>
+<span id="cb16-7"><a href="#cb16-7" tabindex="-1"></a></span>
+<span id="cb16-8"><a href="#cb16-8" tabindex="-1"></a>temp_data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb16-9"><a href="#cb16-9" tabindex="-1"></a>  <span class="at">Month =</span> <span class="fu">factor</span>(months, <span class="at">levels =</span> months),</span>
+<span id="cb16-10"><a href="#cb16-10" tabindex="-1"></a>  <span class="at">Temperature =</span> temperature</span>
+<span id="cb16-11"><a href="#cb16-11" tabindex="-1"></a>)</span>
+<span id="cb16-12"><a href="#cb16-12" tabindex="-1"></a></span>
+<span id="cb16-13"><a href="#cb16-13" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(temp_data, <span class="fu">aes</span>(<span class="at">x =</span> Month, <span class="at">y =</span> Temperature, <span class="at">group =</span> <span class="dv">1</span>)) <span class="sc">+</span></span>
+<span id="cb16-14"><a href="#cb16-14" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="at">color =</span> <span class="st">&quot;red&quot;</span>, <span class="at">linewidth =</span> <span class="fl">1.5</span>) <span class="sc">+</span></span>
+<span id="cb16-15"><a href="#cb16-15" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">color =</span> <span class="st">&quot;darkred&quot;</span>, <span class="at">size =</span> <span class="dv">3</span>) <span class="sc">+</span></span>
+<span id="cb16-16"><a href="#cb16-16" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
+<span id="cb16-17"><a href="#cb16-17" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">&quot;Average Monthly Temperature&quot;</span>,</span>
+<span id="cb16-18"><a href="#cb16-18" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">&quot;Month&quot;</span>,</span>
+<span id="cb16-19"><a href="#cb16-19" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">&quot;Temperature (°C)&quot;</span></span>
+<span id="cb16-20"><a href="#cb16-20" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb16-21"><a href="#cb16-21" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span>
+<span id="cb16-22"><a href="#cb16-22" tabindex="-1"></a></span>
+<span id="cb16-23"><a href="#cb16-23" tabindex="-1"></a><span class="fu">show</span>(p)</span></code></pre></div>
 </div>
 </div>
 <div id="tips-for-creating-accessible-plots" class="section level2">

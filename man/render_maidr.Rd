@@ -4,11 +4,19 @@
 \alias{render_maidr}
 \title{Render MAIDR Plot in Shiny Server}
 \usage{
-render_maidr(expr, env = parent.frame(), quoted = FALSE)
+render_maidr(
+  expr,
+  env = parent.frame(),
+  quoted = FALSE,
+  fig_width = NULL,
+  fig_height = NULL,
+  hover_mode = NULL
+)
 }
 \arguments{
-\item{expr}{An expression that draws a plot. Either a ggplot object, or
-Base R plotting calls -- their return values differ
+\item{expr}{An expression that draws a plot. Either a ggplot object or a
+lattice (trellis) object, returned rather than printed, or Base R
+plotting calls -- their return values differ
 (\code{plot()} returns NULL, \code{barplot()} returns bar midpoints)
 and are ignored; what counts is whether the expression drew. An
 expression that draws nothing and returns NULL renders nothing, per
@@ -17,6 +25,20 @@ Shiny convention.}
 \item{env}{The environment in which to evaluate expr}
 
 \item{quoted}{Is expr a quoted expression}
+
+\item{fig_width, fig_height}{The size to draw the chart at, in inches, as
+\code{width} and \code{height} set it in \code{\link{show}()}: each a
+single positive number no larger than 50, or \code{NULL} (the default)
+for 7 x 5 in, 12 x 6 in for a candlestick chart. They are not the size of the output
+on the page, which \code{\link{maidr_output}()}'s \code{width} and
+\code{height} set: a chart wider than its output shrinks to fit it.
+Nothing sizes the chart to its output; the size is the one given here.}
+
+\item{hover_mode}{How the pointer moves the reader through the chart, as
+in \code{\link{show}()}: \code{"pointermove"}, \code{"click"} or
+\code{"off"}, or \code{NULL} (the default) for
+\code{getOption("maidr.hover_mode")}, and for the reader's own setting
+when that is unset.}
 }
 \value{
 A Shiny render function for use in server
@@ -34,6 +56,25 @@ if (interactive()) {
       ggplot(mtcars, aes(x = factor(cyl), y = mpg)) +
         geom_bar(stat = "identity")
     })
+
+    # Drawn 10 inches wide and 4 high
+    output$wide <- render_maidr(
+      {
+        ggplot(mtcars, aes(x = wt, y = mpg)) +
+          geom_point()
+      },
+      fig_width = 10,
+      fig_height = 4
+    )
+
+    # Only a click moves the reader through this one
+    output$quiet <- render_maidr(
+      {
+        ggplot(mtcars, aes(x = wt, y = mpg)) +
+          geom_point()
+      },
+      hover_mode = "click"
+    )
   }
 }
 }

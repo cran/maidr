@@ -22,6 +22,16 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
       axes <- self$extract_axis_titles(layer_info)
       title <- self$extract_main_title(layer_info)
 
+      # `hist()` of dates or times bins their own numbers, days or seconds,
+      # and draws them as the dates or times they are
+      # (`time_axis_format()`).
+      values <- self$histogram_values(layer_info$plot_call$args)
+      kind <- time_kind_of(values)
+      if (!is.null(kind)) {
+        tz <- time_zone_of(if (identical(kind, "datetime")) attr(values, "tzone"))
+        axes <- attach_axis_format(axes, "x", time_axis_format(kind, tz))
+      }
+
       list(
         data = data,
         selectors = selectors,
@@ -72,18 +82,7 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
     #' @param args Recorded argument list
     #' @return A "histogram" object, or NULL when the call recorded no data
     recompute_histogram = function(args) {
-      hist_data <- args[["x"]]
-      if (is.null(hist_data) && length(args) > 0) {
-        arg_names <- names(args)
-        unnamed <- if (is.null(arg_names)) {
-          seq_along(args)
-        } else {
-          which(!nzchar(arg_names))
-        }
-        if (length(unnamed) > 0) {
-          hist_data <- args[[unnamed[1]]]
-        }
-      }
+      hist_data <- self$histogram_values(args)
       if (is.null(hist_data)) {
         return(NULL)
       }
@@ -100,6 +99,19 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
 
       # Use graphics::hist directly to avoid calling the wrapped version
       suppressWarnings(do.call(graphics::hist, c(list(hist_data), hist_params)))
+    },
+
+    #' @description The values the recorded call binned
+    #'
+    #' @param args Recorded argument list
+    #' @return The `x` argument, else the first unnamed one, or NULL
+    histogram_values = function(args) {
+      if (!is.null(args[["x"]])) {
+        return(args[["x"]])
+      }
+      arg_names <- names(args)
+      unnamed <- if (is.null(arg_names)) seq_along(args) else which(!nzchar(arg_names))
+      if (length(unnamed) > 0) args[[unnamed[1]]] else NULL
     },
 
     #' @description Is this a frequency histogram rather than a density one?
@@ -202,22 +214,23 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
     },
     #' @description Extract the axis titles for this layer
     #'
-    #' `hist()` derives both titles inside the call and so records neither:
-    #' the x title is `deparse(substitute(x))`, which is gone by the time the
-    #' evaluated arguments reach us, and the y title is "Frequency" or
-    #' "Density" depending on what the bars measure. The y default therefore
-    #' repeats hist()'s own choice -- resolved by the same rule that decides
-    #' which values extract_data() emits, so the noun always names the number
-    #' being announced -- while x says only what the axis certainly holds:
-    #' the bins.
+    #' `hist()` derives both titles inside the call and so records neither.
+    #' The x title is `deparse1(substitute(x))`, how `x` was written, which
+    #' the recorded call keeps beside the values (`written_axis_titles()`);
+    #' when it kept none, x says only what the axis certainly holds: the
+    #' bins. The y title is "Frequency" or "Density" depending on what the
+    #' bars measure, so the default repeats hist()'s own choice -- resolved by
+    #' the same rule that decides which values extract_data() emits, so the
+    #' noun always names the number being announced.
     #'
     #' @param layer_info Layer information
     #' @return Canonical axes list
     extract_axis_titles = function(layer_info) {
       args <- layer_info$plot_call$args
+      written <- written_axis_titles(layer_info$plot_call)
 
       build_axes(
-        x = recorded_axis_label(args, "xlab", "Bin"),
+        x = recorded_axis_label(args, "xlab", written$x %||% "Bin"),
         y = recorded_axis_label(args, "ylab", self$frequency_label(args))
       )
     },
@@ -234,7 +247,12 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
 
       if (self$is_frequency(args, hist_obj)) "Frequency" else "Density"
     },
-    #' @description The main title of the recorded call, or an empty string
+    #' @description The main title of the recorded call, or the one hist()
+    #' writes
+    #'
+    #' `hist(x)` titles itself "Histogram of" how `x` was written unless the
+    #' call gives a `main`, `NULL` and `""` included.
+    #'
     #' @param layer_info Layer information with the recorded call
     #' @return Character string
     extract_main_title = function(layer_info) {
@@ -244,10 +262,12 @@ BaseRHistogramLayerProcessor <- R6::R6Class(
 
       plot_call <- layer_info$plot_call
       args <- plot_call$args
+      xname <- written_arg(plot_call, "x")
+      if ("main" %in% names(args) || is.null(xname)) {
+        return(recorded_main_title(args))
+      }
 
-      main_title <- recorded_main_title(args)
-
-      main_title
+      paste("Histogram of", xname)
     }
   )
 )

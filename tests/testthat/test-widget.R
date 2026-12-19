@@ -256,7 +256,7 @@ test_that("widget iframe carries its content in srcdoc, not a data URL", {
   testthat::expect_false(grepl("data:text/html", iframe_content, fixed = TRUE))
 })
 
-test_that("widget iframe delegates bluetooth and serial", {
+test_that("widget iframe delegates bluetooth, serial and hid", {
   testthat::skip_if_not_installed("ggplot2")
 
   p <- create_test_ggplot_bar()
@@ -266,12 +266,25 @@ test_that("widget iframe delegates bluetooth and serial", {
   # carries the features into a chart that is itself inside a cross-origin
   # frame. It delegates rather than creates: a frame cannot receive a feature
   # the embedding page lacks, and the browser still asks the reader to pick
-  # the device.
+  # the device. Each feature names both origins: with `'src'` alone, a page
+  # opened from disk, whose origin is opaque, gave the frame none (#373).
   testthat::expect_match(
     widget$x$iframe_content,
-    'allow="bluetooth; serial"',
+    "allow=\"bluetooth 'self' 'src'; serial 'self' 'src'; hid 'self' 'src'\"",
     fixed = TRUE
   )
+})
+
+test_that("no feature in a chart frame's allow is left to 'src' alone", {
+  # A bare feature name (`bluetooth`) means `bluetooth 'src'`, which a page
+  # opened from disk cannot match (#373).
+  directives <- trimws(strsplit(maidr:::MAIDR_FRAME_ALLOW, ";", fixed = TRUE)[[1]])
+
+  testthat::expect_setequal(sub(" .*", "", directives), c("bluetooth", "serial", "hid"))
+  for (directive in directives) {
+    origins <- strsplit(directive, " ", fixed = TRUE)[[1]][-1]
+    testthat::expect_true(all(c("'self'", "'src'") %in% origins), info = directive)
+  }
 })
 
 # ==============================================================================

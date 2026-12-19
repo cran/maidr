@@ -27,10 +27,12 @@ mfrow c(2,2)  (k = 4)   graphics-plot-1 .. -3           3 panels
 }\if{html}{\out{</div>}}
 
 So with \code{n} terms and \code{k} cells the page carries the \strong{last}
-\code{((n - 1) \%\% k) + 1} of them, which is the rule
-\code{\link[=compute_panel_slots]{compute_panel_slots()}} already applies to whole plot groups -- the same
-arithmetic, one level down. A reading that announced all \code{n} terms would
-name curves that are not on the page.
+\code{((n - 1) \%\% k) + 1} of them, which is the rule R's device shows whole
+plots by, and maidr reads them by -- one level down. A reading that
+announced all \code{n} terms would name curves that are not on the page.
+Started after another plot, in a later cell, the call runs onto its last
+page sooner: the page carries as many terms as R started plots on it for
+the call, which the recorded call says.
 
 The \code{par} call is recorded as LAYOUT rather than as a layer, so it does not
 reach the processor with the rest of the call. It is read off the device
@@ -101,9 +103,11 @@ out of the grid rather than given a wrong shape.
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="find_lines_grobs"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-find_lines_grobs'><code>BaseRLineLayerProcessor$find_lines_grobs()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="generate_selectors"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-generate_selectors'><code>BaseRLineLayerProcessor$generate_selectors()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="generate_selectors_from_grob"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-generate_selectors_from_grob'><code>BaseRLineLayerProcessor$generate_selectors_from_grob()</code></a></span></li>
-  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="get_axis_labels"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-get_axis_labels'><code>BaseRLineLayerProcessor$get_axis_labels()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="get_axis_ticks"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-get_axis_ticks'><code>BaseRLineLayerProcessor$get_axis_ticks()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="get_x_range_from_group"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-get_x_range_from_group'><code>BaseRLineLayerProcessor$get_x_range_from_group()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="get_y_range_from_group"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-get_y_range_from_group'><code>BaseRLineLayerProcessor$get_y_range_from_group()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="name_x_ticks"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-name_x_ticks'><code>BaseRLineLayerProcessor$name_x_ticks()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="name_y_ticks"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-name_y_ticks'><code>BaseRLineLayerProcessor$name_y_ticks()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="needs_reordering"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-needs_reordering'><code>BaseRLineLayerProcessor$needs_reordering()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRLineLayerProcessor" data-id="selector_grob_type"><a href='../../maidr/html/BaseRLineLayerProcessor.html#method-BaseRLineLayerProcessor-selector_grob_type'><code>BaseRLineLayerProcessor$selector_grob_type()</code></a></span></li>
 </ul>

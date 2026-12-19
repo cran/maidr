@@ -24,11 +24,40 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
                        grob_id = NULL,
                        panel_id = NULL,
                        panel_ctx = NULL) {
+      if (is.null(built)) {
+        built <- ggplot2::ggplot_build(plot)
+      }
       extracted_data <- self$extract_data(plot, built, panel_id)
 
       selectors <- self$generate_selectors(plot, gt, grob_id, panel_ctx)
 
       axes <- self$extract_axes_labels(plot, built, panel_id)
+      for (axis in c("x", "y")) {
+        axes <- attach_axis_format(axes, axis, self$axis_time_format(built, axis, panel_id))
+      }
+      # The values a continuous colour gives the points are named by the
+      # legend's title (`resolve_legend_label()`).
+      if (any(vapply(extracted_data, function(point) !is.null(point$z), logical(1)))) {
+        title <- resolve_legend_label(
+          plot,
+          built = built,
+          aes_names = c("colour", "color"),
+          layer_index = self$get_layer_index()
+        )
+        if (!is.null(title) && nzchar(title)) {
+          axes$z <- list(label = title)
+        }
+      }
+
+      # A facet panel's layers are read as one entry (`process_facet_panel()`),
+      # which has no room for a layer per group, so a faceted scatter is read
+      # whole, as before.
+      if (is.null(panel_id)) {
+        grouped <- self$colour_group_layers(plot, built, extracted_data, selectors, axes)
+        if (!is.null(grouped)) {
+          return(grouped)
+        }
+      }
 
       # For point plots, data is directly the array of points
       data <- extracted_data
@@ -40,11 +69,117 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
       )
     },
 
+    #' @description One point layer per colour group, named as the legend names it
+    #'
+    #' `aes(colour = group)` draws each group of points in its own colour and
+    #' names the colours in a legend. The layer was read as one cloud, each
+    #' point carrying the group in a `color` field maidr.js does not read, so
+    #' a reader never heard which group a point was in and could not walk one
+    #' group at a time. The groups are now layers of their own, as a grouped
+    #' lattice `xyplot()` and py-maidr's hue scatters are read: in the order
+    #' the legend lists them, each named for its entry and the legend's title
+    #' (`group_layer_name()`), and highlighted through its own points.
+    #'
+    #' ggplot2 draws every point of the layer in one grob, in row order, and
+    #' the export numbers each `<use>` by its place in it. A group's points are
+    #' named by those numbers: a selector list matches in document order,
+    #' which is the order the group's points are emitted in.
+    #'
+    #' A colour mapped to a continuous scale is a value, not a group, and is
+    #' left as it was; so is a layer in which any point has no group. Only a
+    #' plain `geom_point()` layer is split: a volcano or Manhattan layer,
+    #' read through this processor too, is one reading with its threshold,
+    #' and its colour groups are announced as each point's region.
+    #'
+    #' @param plot The ggplot2 object
+    #' @param built Built plot data
+    #' @param points The layer's points, from `extract_data()`
+    #' @param selectors The layer's selectors, from `generate_selectors()`
+    #' @param axes The layer's axes
+    #' @return A multi-layer result, or NULL when the layer is not grouped by
+    #'   colour into two groups or more
+    colour_group_layers = function(plot, built, points, selectors, axes) {
+      layer <- self$get_own_layer(plot)
+      if (is.null(layer) || !identical(class(layer$geom)[1], "GeomPoint")) {
+        return(NULL)
+      }
+      scale <- tryCatch(built$plot$scales$get_scales("colour"), error = function(e) NULL)
+      if (length(points) == 0 || is.null(scale) ||
+            !isTRUE(tryCatch(scale$is_discrete(), error = function(e) FALSE))) {
+        return(NULL)
+      }
+      groups <- vapply(
+        points,
+        function(point) if (is.null(point$color)) NA_character_ else as.character(point$color),
+        character(1)
+      )
+      if (anyNA(groups)) {
+        return(NULL)
+      }
+      limits <- tryCatch(as.character(scale$get_limits()), error = function(e) character(0))
+      levels <- c(limits[limits %in% groups], setdiff(unique(groups), limits))
+      if (length(levels) < 2L) {
+        return(NULL)
+      }
+      entries <- tryCatch(
+        as.character(scale$get_labels(levels)),
+        error = function(e) NULL
+      )
+      if (length(entries) != length(levels) || anyNA(entries)) {
+        entries <- levels
+      }
+      title <- resolve_legend_label(
+        plot,
+        built = built,
+        aes_names = c("colour", "color"),
+        layer_index = self$get_layer_index()
+      )
+
+      # The container's id, as `generate_selectors()` wrote it: `g#<id> > use`.
+      container <- NULL
+      if (length(selectors) == 1L && grepl("^g#.* > use$", selectors[[1]])) {
+        container <- sub("^g#(.*) > use$", "\\1", selectors[[1]])
+      }
+
+      layers <- lapply(seq_along(levels), function(k) {
+        at <- which(groups == levels[k])
+        layer <- list(
+          type = "point",
+          data = lapply(points[at], function(point) {
+            point$color <- NULL
+            point
+          }),
+          selectors = if (is.null(container)) {
+            list()
+          } else {
+            list(paste0("#", container, "\\.", at, collapse = ", "))
+          },
+          axes = axes,
+          name = group_layer_name(entries[k], title)
+        )
+        layer
+      })
+      list(multi_layer = TRUE, layers = layers)
+    },
+
+    #' @description Whether the plot's colour scale is discrete
+    #' @param built Built plot data
+    #' @return TRUE for a discrete colour scale; FALSE for a continuous one,
+    #'   or where the plot has none
+    colour_is_discrete = function(built) {
+      scale <- tryCatch(built$plot$scales$get_scales("colour"), error = function(e) NULL)
+      !is.null(scale) && isTRUE(tryCatch(scale$is_discrete(), error = function(e) FALSE))
+    },
+
     #' @description Extract axis information from the plot
     #'
     #' Returns per-axis objects with label and optional grid navigation fields
     #' (min, max, tickStep). Grid fields are only included when they can be
     #' successfully extracted from the built plot scales.
+    #'
+    #' Each label is the axis title unless the layer maps that axis itself and
+    #' another layer plots something else there (see
+    #' \code{layer_axis_label()}), the rule every other layer follows.
     #'
     #' @param plot The ggplot2 object
     #' @param built Built plot data (optional)
@@ -59,7 +194,12 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
       x_label <- ""
       y_label <- ""
 
-      if (!is.null(built$plot$labels$x)) {
+      # The scale's name first: ggplot2 titles the axis by it before `labs()`.
+      x_scale_title <- axis_scale_title(built, "x")
+      y_scale_title <- axis_scale_title(built, "y")
+      if (!is.null(x_scale_title)) {
+        x_label <- x_scale_title
+      } else if (!is.null(built$plot$labels$x)) {
         x_label <- built$plot$labels$x
       } else if (!is.null(plot$labels$x)) {
         x_label <- plot$labels$x
@@ -69,7 +209,9 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
         }
       }
 
-      if (!is.null(built$plot$labels$y)) {
+      if (!is.null(y_scale_title)) {
+        y_label <- y_scale_title
+      } else if (!is.null(built$plot$labels$y)) {
         y_label <- built$plot$labels$y
       } else if (!is.null(plot$labels$y)) {
         y_label <- plot$labels$y
@@ -78,6 +220,20 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
           y_label <- rlang::as_label(plot$mapping$y)
         }
       }
+
+      # A title given in plotmath -- `labs(x = expression(x^2))` -- is read
+      # as it is written, as every other axis title is (`plotmath_text()`).
+      x_label <- as.character(plotmath_text(x_label))
+      y_label <- as.character(plotmath_text(y_label))
+
+      # Those are the axis titles. A point layer beside one that plots
+      # something else on an axis is named for what it plots there, as every
+      # layer read through `extract_layer_axes()` is: the points of
+      # `geom_col(aes(y = sales)) + geom_point(aes(y = target))` are "target",
+      # not "sales" (#349).
+      layer_index <- self$get_layer_index()
+      x_label <- layer_axis_label(plot, layer_index, "x", x_label)
+      y_label <- layer_axis_label(plot, layer_index, "y", y_label)
 
       # Build per-axis objects (always include label)
       x_axis <- list(label = x_label)
@@ -251,6 +407,7 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
       # evaluated over the data the way ggplot2 evaluates it, and the level
       # each row was drawn with is announced rather than its hex code.
       color_values <- NULL
+      z_values <- NULL
       if (!is.null(color_col)) {
         mapped <- if (color_col %in% names(original_data)) {
           original_data[[color_col]]
@@ -265,6 +422,15 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
             nrow(original_data) == nrow(full_layer_data)
         ) {
           color_values <- as.character(mapped)[panel_rows]
+          # A colour on a continuous scale, as `aes(colour = depth)` maps
+          # it, is a value the legend's colour bar reads off: each point
+          # carries it as its `z`, which maidr.js announces under the
+          # legend's title and sounds as the point's intensity. It was
+          # carried only as text in `color`, which maidr.js does not read,
+          # so a reader heard nothing of it.
+          if (is.numeric(mapped) && !self$colour_is_discrete(built)) {
+            z_values <- as.numeric(mapped)[panel_rows]
+          }
         } else if ("colour" %in% names(layer_data)) {
           color_values <- as.character(layer_data$colour)
         }
@@ -278,8 +444,11 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
       # Done here, at the emission, rather than to `layer_data` as a whole:
       # `scale_*_reverse()` negates, so a frame inverted earlier would order
       # rows opposite to the way they were drawn.
-      announced_x <- untransform_positions(layer_data$x, built, "x", panel_id)
-      announced_y <- untransform_positions(layer_data$y, built, "y", panel_id)
+      #
+      # A date, date-time or clock-time axis is the exception
+      # (`announced_positions()`).
+      announced_x <- self$announced_positions(layer_data$x, built, "x", panel_id)
+      announced_y <- self$announced_positions(layer_data$y, built, "y", panel_id)
 
       # The name each position stands for, on whichever axis is discrete.
       # ggplot2 maps a discrete scale onto consecutive integers, so a point in
@@ -289,6 +458,16 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
       x_names <- discrete_axis_labels(built, "x", panel_id)
       y_names <- discrete_axis_labels(built, "y", panel_id)
 
+      # A continuous axis whose breaks the author named codes a category with
+      # a number, as `scale_x_continuous(breaks = 1:12, labels = month.abb)`
+      # does, so a point on a named break is read by the name too, as a
+      # line's points are (`named_break_labels()`). The positions it is
+      # asked about are the built ones, in the scale's own space, where its
+      # breaks are.
+      panel_index <- self$resolve_panel_index(built, panel_id)
+      x_breaks <- named_break_labels(layer_data$x, built, panel_index, "x")
+      y_breaks <- named_break_labels(layer_data$y, built, panel_index, "y")
+
       points <- list()
       for (i in seq_len(nrow(layer_data))) {
         point <- list(
@@ -296,17 +475,20 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
           y = announced_y[i]
         )
 
-        x_label <- category_at(announced_x[i], x_names)
-        if (!is.null(x_label)) {
+        x_label <- category_at(announced_x[i], x_names) %||% x_breaks[i]
+        if (!is.null(x_label) && !is.na(x_label)) {
           point$xLabel <- x_label
         }
-        y_label <- category_at(announced_y[i], y_names)
-        if (!is.null(y_label)) {
+        y_label <- category_at(announced_y[i], y_names) %||% y_breaks[i]
+        if (!is.null(y_label) && !is.na(y_label)) {
           point$yLabel <- y_label
         }
 
         if (!is.null(color_values)) {
           point$color <- color_values[i]
+        }
+        if (!is.null(z_values) && is.finite(z_values[i])) {
+          point$z <- z_values[i]
         }
 
         points[[i]] <- point
@@ -314,6 +496,56 @@ Ggplot2PointLayerProcessor <- R6::R6Class(
 
       # For point plots, return the points array directly
       points
+    },
+
+    #' @description The positions one axis's points are sent at
+    #'
+    #' maidr.js orders a scatter's points, finds its extremes, measures its
+    #' correlation and pitches its tones from numbers: the grammar's
+    #' `ScatterPoint` holds a number on each axis. A date, date-time or
+    #' clock-time axis sends the scale's own numbers -- days since 1970,
+    #' seconds since 1970, seconds since midnight -- and its format draws them
+    #' (`axis_time_format()`). Sent as strings, as they were, the points of a
+    #' scatter over dates were walked in the order of their y values, `[` and
+    #' `]` found no extreme, the correlation and the x range went, and each
+    #' tone failed. Any other axis is put back into the space the reader sees
+    #' (`untransform_positions()`).
+    #'
+    #' @param values The axis's built positions
+    #' @param built Built plot data
+    #' @param axis `"x"` or `"y"`
+    #' @param panel_id Panel ID for faceted plots (optional)
+    #' @return The positions to send
+    announced_positions = function(values, built, axis, panel_id = NULL) {
+      if (!is.null(self$axis_time_format(built, axis, panel_id))) {
+        return(as.numeric(values))
+      }
+      untransform_positions(values, built, axis, panel_id)
+    },
+
+    #' @description The format a date, date-time or clock-time axis is drawn with
+    #'
+    #' The kind follows the scale's transformation, `date`, `time` or `hms`,
+    #' and a date-time is drawn in the scale's time zone, as the histogram's
+    #' bins are (`time_axis_format()`).
+    #'
+    #' @param built Built plot data
+    #' @param axis `"x"` or `"y"`
+    #' @param panel_id Panel ID for faceted plots (optional)
+    #' @return An AxisFormat, or NULL for any other axis
+    axis_time_format = function(built, axis, panel_id = NULL) {
+      transformation <- panel_transformation(built, axis, panel_id)
+      kind <- switch(transformation$name %||% "",
+        date = "date",
+        time = "datetime",
+        hms = "time",
+        NULL
+      )
+      if (is.null(kind)) {
+        return(NULL)
+      }
+      scale <- tryCatch(built$plot$scales$get_scales(axis), error = function(e) NULL)
+      time_axis_format(kind, time_zone_of(if (identical(kind, "datetime")) scale$timezone))
     },
 
     #' @description Generate selectors for point elements

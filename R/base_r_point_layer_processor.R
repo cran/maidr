@@ -31,6 +31,27 @@ BaseRPointLayerProcessor <- R6::R6Class(
       axes <- self$extract_axis_titles(layer_info)
       title <- self$extract_main_title(layer_info)
 
+      # The points of `plot(times, y)` are sent at their own numbers, days or
+      # seconds, which maidr.js orders and measures, and each axis of dates
+      # or times draws them as the dates or times they are
+      # (`time_axis_format()`).
+      xy <- self$resolve_coordinates(layer_info$plot_call)
+      if (!is.null(xy$y)) {
+        for (axis in c("x", "y")) {
+          values <- xy[[axis]]
+          kind <- time_kind_of(values)
+          if (!is.null(kind)) {
+            tz <- time_zone_of(if (identical(kind, "datetime")) attr(values, "tzone"))
+            axes <- attach_axis_format(axes, axis, time_axis_format(kind, tz))
+          }
+        }
+      }
+
+      grouped <- self$legend_group_layers(layer_info, data, selectors, axes, title)
+      if (!is.null(grouped)) {
+        return(grouped)
+      }
+
       list(
         data = data,
         selectors = selectors,
@@ -38,6 +59,114 @@ BaseRPointLayerProcessor <- R6::R6Class(
         title = title,
         axes = axes
       )
+    },
+
+    #' @description One point layer per colour the plot's legend names
+    #'
+    #' `plot(x, y, col = colours[group])` with a `legend()` naming the colours
+    #' is how Base R draws groups of points. The layer was read as one cloud,
+    #' each point carrying its colour's name in a `color` field maidr.js does
+    #' not read, so a reader never heard which group a point was in and could
+    #' not walk one group at a time. When the legend drawn on the same plot
+    #' names every colour the points are drawn in, each colour is now a layer
+    #' of its own, in the legend's order, named for its entry and the
+    #' legend's title (`group_layer_name()`), as a grouped lattice `xyplot()`
+    #' is read. Points of a colour the legend does not name, or a plot with
+    #' no legend, are read as before: a colour alone names no group.
+    #'
+    #' R draws the points in one grob, in the order given, and the export
+    #' numbers each `<use>` by its place in it, so a group's points are named
+    #' by those numbers.
+    #'
+    #' @param layer_info Layer information with the recorded call and its plot
+    #'   group
+    #' @param points The layer's points, from `extract_data()`
+    #' @param selectors The layer's selectors, from `generate_selectors()`
+    #' @param axes The layer's axes
+    #' @param title The chart's title
+    #' @return A multi-layer result, or NULL when no legend groups the points
+    #'   into two groups or more
+    legend_group_layers = function(layer_info, points, selectors, axes, title) {
+      legend <- self$plot_legend(layer_info)
+      if (is.null(legend) || length(points) < 2L) {
+        return(NULL)
+      }
+      colours <- vapply(
+        points,
+        function(point) if (is.null(point$color)) NA_character_ else as.character(point$color),
+        character(1)
+      )
+      paint <- function(col) {
+        rgba <- tryCatch(grDevices::col2rgb(col, alpha = TRUE), error = function(e) NULL)
+        if (is.null(rgba)) NULL else apply(rgba, 2L, paste, collapse = ",")
+      }
+      drawn <- if (anyNA(colours)) NULL else paint(colours)
+      named <- paint(rep_len(legend$col, length(legend$text)))
+      if (is.null(drawn) || is.null(named)) {
+        return(NULL)
+      }
+      entry <- match(drawn, named)
+      if (anyNA(entry) || length(unique(entry)) < 2L) {
+        return(NULL)
+      }
+
+      # The container's id, as `generate_selectors()` wrote it: `g#<id> > use`.
+      container <- NULL
+      if (length(selectors) == 1L && grepl("^g#.* > use$", selectors[[1]])) {
+        container <- sub("^g#(.*) > use$", "\\1", selectors[[1]])
+      }
+
+      layers <- lapply(sort(unique(entry)), function(k) {
+        at <- which(entry == k)
+        list(
+          data = lapply(points[at], function(point) {
+            point$color <- NULL
+            point
+          }),
+          selectors = if (is.null(container)) {
+            list()
+          } else {
+            list(paste0("#", container, "\\.", at, collapse = ", "))
+          },
+          type = "point",
+          title = title,
+          axes = axes,
+          name = group_layer_name(legend$text[k], legend$title)
+        )
+      })
+      list(multi_layer = TRUE, layers = layers)
+    },
+
+    #' @description The legend drawn on the plot a layer is drawn on
+    #' @param layer_info Layer information with its plot group
+    #' @return NULL, or a list: `text`, the legend's entries, `col`, the
+    #'   colours of their points, and `title`
+    plot_legend = function(layer_info) {
+      for (call in layer_info$group$low_calls) {
+        if (!identical(call$function_name, "legend") || isTRUE(call$overlay)) {
+          next
+        }
+        args <- call$args
+        # `legend("topright", c("a", "b"))` hands the text as `y`, which
+        # legend() takes it for when `legend` is missing.
+        text <- args[["legend"]]
+        if (is.null(text) && is.character(args[["y"]])) {
+          text <- args[["y"]]
+        }
+        if (!is.character(text) && !is.factor(text)) {
+          return(NULL)
+        }
+        if (is.null(args[["col"]]) || length(text) == 0L) {
+          return(NULL)
+        }
+        title <- args[["title"]]
+        return(list(
+          text = as.character(text),
+          col = args[["col"]],
+          title = if (is.character(title) && length(title) == 1L) title else NULL
+        ))
+      }
+      NULL
     },
     #' @description Whether the plot data must be reordered before drawing; a Base R layer is read
     #'   from the recorded call and never is
@@ -176,25 +305,33 @@ BaseRPointLayerProcessor <- R6::R6Class(
       plot_call <- layer_info$plot_call
       args <- plot_call$args
 
-      # No default title: a scatter plot's axes hold whatever the caller
-      # measured, and the call carries no name for it. plot() prints the
-      # deparsed arguments, but those are lost once the wrapper records
-      # evaluated values -- and reconstructing them would misname every
-      # single-argument form, which plot() labels "Index" against the data,
-      # or by the column names of a matrix or data frame. A guessed noun is
-      # worse than none, so the axis is left for the renderer's generic.
-      x_axis <- build_axis_config(label = recorded_axis_label(args, "xlab"))
-      y_axis <- build_axis_config(label = recorded_axis_label(args, "ylab"))
+      # The titles plot() and qqplot() draw from how their arguments were
+      # written, which the recorded call keeps beside the values: plot(v)
+      # is titled "Index" against `v`, a matrix by its column names, as
+      # xy.coords() decides. Any other call carries no name for what its
+      # axes measured, and a guessed noun is worse than none, so the axis
+      # is left for the renderer's generic. Several time series are drawn a
+      # panel each, titled after their series (`plot_ts_panel_title()`).
+      written <- written_axis_titles(plot_call)
+      x_axis <- build_axis_config(label = recorded_axis_label(args, "xlab", written$x))
+      y_axis <- build_axis_config(
+        label = plot_ts_panel_title(plot_call) %||% recorded_axis_label(args, "ylab", written$y)
+      )
 
       # `plot(y ~ x, data = d)` labels its axes with the two variable names,
-      # which the recorded frame still carries.
+      # which the recorded frame still carries, where R draws its titles
+      # (`drawn_default_titles()`).
       frame <- self$formula_variables(plot_call)
       if (!is.null(frame)) {
+        named <- list(x = frame$x_name, y = frame$y_name)
+        if (identical(plot_call$function_name, "plot")) {
+          named <- drawn_default_titles(args, named, plot_call$par_ann %||% TRUE)
+        }
         if (is.null(x_axis$label)) {
-          x_axis <- build_axis_config(label = frame$x_name)
+          x_axis <- build_axis_config(label = named$x)
         }
         if (is.null(y_axis$label)) {
-          y_axis <- build_axis_config(label = frame$y_name)
+          y_axis <- build_axis_config(label = named$y)
         }
       }
 
@@ -330,6 +467,36 @@ BaseRPointLayerProcessor <- R6::R6Class(
       }
 
       points_grob_name <- find_graphics_plot_grob(gt, "points", plot_index = group_index)
+
+      # The points this call drew, found by their coordinates. gridGraphics
+      # numbers a plot's `points` grobs in drawing order whichever call drew
+      # them, so the plot's first is the points of `plot()`, and a
+      # `points()` drawn over it outlined those instead of its own
+      # (`graphics_plot_grobs_through()`). Read only for `plot()` and
+      # `points()`, whose layer holds the coordinates the call drew; where
+      # no grob is drawn through them, the first `points` grob is still
+      # taken.
+      if (!is.null(points_grob_name) &&
+            isTRUE(layer_info$function_name %in% c("plot", "points")) &&
+            length(find_graphics_plot_grobs(gt, "points", group_index)) > 1L) {
+        points <- self$extract_data(layer_info)
+        if (length(points) > 0L) {
+          coordinate <- function(axis) {
+            vapply(points, function(point) {
+              value <- suppressWarnings(as.numeric(point[[axis]]))
+              if (length(value) == 1L) value else NA_real_
+            }, numeric(1))
+          }
+          own <- graphics_plot_grobs_through(
+            gt, "points", group_index, coordinate("x"), coordinate("y")
+          )
+          # Two calls drawing the same points both match; the first is
+          # taken, and the two are drawn in the same place.
+          if (length(own) > 0L) {
+            points_grob_name <- own[[1]]
+          }
+        }
+      }
 
       if (!is.null(points_grob_name)) {
         # where N is the group_index (panel number)

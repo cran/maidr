@@ -4,16 +4,18 @@
 \alias{build_interactive_svg}
 \title{Build the Interactive SVG, or Answer NULL When It Cannot Be Built}
 \usage{
-build_interactive_svg(orchestrator, ...)
+build_interactive_svg(orchestrator, hover_mode = NULL)
 }
 \arguments{
 \item{orchestrator}{The orchestrator for the plot being rendered.}
 
-\item{...}{Passed through to \code{create_enhanced_svg()}.}
+\item{hover_mode}{The chart's \code{hoverMode}: one of \code{"pointermove"},
+\code{"click"} or \code{"off"}, or \code{NULL} for \code{getOption("maidr.hover_mode")},
+and for none when that is unset.}
 }
 \value{
-The SVG content, or \code{NULL} when the build failed and fallback is
-enabled.
+The SVG content, drawn at the orchestrator's \code{canvas_size()}, or
+\code{NULL} when the build failed and fallback is enabled.
 }
 \description{
 \code{should_fallback()} answers whether the recorded layers are ones maidr can
@@ -40,5 +42,20 @@ should be given instead.
 
 \code{maidr_set_fallback(enabled = FALSE)} is the caller asking for the failure
 rather than the picture, so the error is re-raised untouched there.
+
+A chart too small to draw at its size (a \code{maidr_chart_draw_error}
+from \code{\link[=base_r_drawing_grob]{base_r_drawing_grob()}}) is re-raised too: its picture is drawn at
+the same size and would fail the same way.
+
+Before the picture is drawn, the failure is signalled as a condition of
+class \code{maidr_build_failure}, holding it as \code{error}. A caller that shows a
+picture of its own catches that and keeps the failure: a knitted chart is
+knitr's figure, and the document's build says why.
+
+The chart's \code{hoverMode} is written into its schema here, the one place
+every render path -- \code{\link[=show]{show()}}, \code{\link[=save_html]{save_html()}}, the widget, Shiny, knitr
+and the console print methods -- builds a chart through. It is resolved,
+and an option set to something else refused, before the build, so the
+error is not taken for a chart that could not be built.
 }
 \keyword{internal}

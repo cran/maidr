@@ -45,6 +45,25 @@ WRAPPED_SUGGESTS <- c(
   wordcloud = "wordcloud"
 )
 
+#' The Suggests packages whose S4 `plot()` generic masks maidr's wrapper
+#'
+#' ROCR exports an S4 generic for `plot()` (`exportMethods(plot)` in its
+#' NAMESPACE, ROCR 1.0.11) so that `plot()` of a `performance` object draws
+#' its curve. Attached after maidr, that generic sits ahead of maidr's
+#' `plot()` wrapper on the search path, and every bare `plot()` -- of a
+#' `performance` object or of anything else, since the generic's default is
+#' base `plot()` -- goes around the wrapper unrecorded. Measured:
+#' `library(maidr); library(ROCR); plot(1:10); save_html()` stopped with
+#' "No Base R plots detected". Attached before maidr, maidr's wrapper is
+#' found first and hands a `performance` object on to the S3 method ROCR
+#' also registers (`S3method(plot, performance)`), so the call is recorded.
+#'
+#' Named by package, valued by the function it masks, as [WRAPPED_SUGGESTS]
+#' is; maidr wraps nothing of these packages, so they are kept apart from it.
+#'
+#' @keywords internal
+PLOT_MASKING_SUGGESTS <- c(ROCR = "plot")
+
 #' Is a package attached ahead of maidr on the search path?
 #'
 #' `library(quantmod)` after `library(maidr)` puts `package:quantmod` in
@@ -60,7 +79,8 @@ WRAPPED_SUGGESTS <- c(
 #' wrapper, which for quantmod corrupts the `match.call(expand.dots = TRUE)`
 #' it relies on. maidr reports the condition instead.
 #'
-#' @param package Name of the package, as in [WRAPPED_SUGGESTS].
+#' @param package Name of the package, as in [WRAPPED_SUGGESTS] or
+#'   [PLOT_MASKING_SUGGESTS].
 #' @return `TRUE` when both packages are attached and `package` comes first.
 #' @keywords internal
 package_masks_maidr <- function(package) {
@@ -86,7 +106,7 @@ quantmod_masks_maidr <- function() {
 #' @return Package names, in [WRAPPED_SUGGESTS] order; empty when none masks.
 #' @keywords internal
 packages_masking_maidr <- function() {
-  packages <- names(WRAPPED_SUGGESTS)
+  packages <- c(names(WRAPPED_SUGGESTS), names(PLOT_MASKING_SUGGESTS))
   packages[vapply(packages, package_masks_maidr, logical(1))]
 }
 
@@ -95,10 +115,19 @@ packages_masking_maidr <- function() {
 #' Shared by `.onAttach`, the attach hooks and the "No Base R plots
 #' detected" errors so the wording stays in one place.
 #'
-#' @param package Name of the package, as in [WRAPPED_SUGGESTS].
+#' @param package Name of the package, as in [WRAPPED_SUGGESTS] or
+#'   [PLOT_MASKING_SUGGESTS].
 #' @return A single advice string.
 #' @keywords internal
 mask_advice <- function(package) {
+  if (package %in% names(PLOT_MASKING_SUGGESTS)) {
+    return(paste0(
+      "'", package, "' is attached ahead of 'maidr' on the search path, and ",
+      "its plot() generic masks maidr's, so no bare plot() call is recorded, ",
+      "whatever it draws. Attach '", package, "' before 'maidr', or call ",
+      "maidr::plot() explicitly."
+    ))
+  }
   fn <- WRAPPED_SUGGESTS[[package]]
   paste0(
     "'", package, "' is attached ahead of 'maidr' on the search path, so a ",
@@ -146,7 +175,8 @@ no_base_r_plots_message <- function() {
 #' calls to its entry point will no longer be recorded. Silent when the
 #' package does not mask, and under `maidr.startup_message = FALSE`.
 #'
-#' @param package Name of the package, as in [WRAPPED_SUGGESTS].
+#' @param package Name of the package, as in [WRAPPED_SUGGESTS] or
+#'   [PLOT_MASKING_SUGGESTS].
 #' @keywords internal
 announce_masking <- function(package) {
   tryCatch(
@@ -176,6 +206,10 @@ announce_masking <- function(package) {
   announce_masking("wordcloud")
 }
 
+.maidr_rocr_attach_hook <- function(...) {
+  announce_masking("ROCR")
+}
+
 #' Wrap vioplot's entry point once its namespace is available
 #'
 #' vioplot is in Suggests, so if it loads after maidr its `vioplot()` has not
@@ -200,6 +234,14 @@ announce_masking <- function(package) {
 
 # Auto-initialize systems when package is loaded
 .onLoad <- function(libname, pkgname) {
+  # Before anything here can load systemfonts: see the function.
+  tryCatch(
+    maidr_webr_load_xml2_first(),
+    error = function(e) {
+      warning("Failed to load xml2 under webR: ", e$message)
+    }
+  )
+
   # Set default options (respects user's .Rprofile settings)
   initialize_maidr_options()
 
@@ -209,6 +251,31 @@ announce_masking <- function(package) {
     },
     error = function(e) {
       warning("Failed to initialize ggplot2 system: ", e$message)
+    }
+  )
+
+  # Before Base R: the Base R adapter used to claim any object while the
+  # device held a recorded call, and it still claims a NULL plot that way.
+  tryCatch(
+    {
+      initialize_lattice_system()
+    },
+    error = function(e) {
+      warning("Failed to initialize lattice system: ", e$message)
+    }
+  )
+
+  tryCatch(
+    initialize_pheatmap_system(),
+    error = function(e) {
+      warning("Failed to initialize pheatmap system: ", e$message)
+    }
+  )
+
+  tryCatch(
+    initialize_complexheatmap_system(),
+    error = function(e) {
+      warning("Failed to initialize ComplexHeatmap system: ", e$message)
     }
   )
 
@@ -233,6 +300,10 @@ announce_masking <- function(package) {
     }
   )
 
+  # The page R draws each recorded call on, so that a Base R chart is the
+  # page R's device shows (see base_r_page_tracking.R).
+  tryCatch(set_base_r_page_hook(), error = function(e) NULL)
+
   # Register custom print.ggplot method for interactive auto-display
   tryCatch(
     {
@@ -242,6 +313,20 @@ announce_masking <- function(package) {
       # Not critical - ggplot2 may not be installed
       NULL
     }
+  )
+
+  # Printing a trellis object opens it in the viewer through lattice's own
+  # print hook, set once lattice's namespace is loaded -- now, or when it is.
+  tryCatch(
+    .maidr_lattice_onload_hook(),
+    error = function(e) NULL
+  )
+  tryCatch(
+    setHook(
+      packageEvent("lattice", "onLoad"),
+      .maidr_lattice_onload_hook
+    ),
+    error = function(e) NULL
   )
 
   # Late-binding wrapper installation for optional Suggests packages.
@@ -286,6 +371,35 @@ announce_masking <- function(package) {
       error = function(e) NULL
     )
   }
+
+  # ROCR's S4 plot() generic masks maidr's plot() wrapper when ROCR is
+  # attached after maidr (`PLOT_MASKING_SUGGESTS`); said as it happens.
+  tryCatch(
+    setHook(packageEvent("ROCR", "attach"), .maidr_rocr_attach_hook),
+    error = function(e) NULL
+  )
+
+  # pheatmap attached after maidr masks maidr's pheatmap(), which keeps the
+  # matrix a chart was drawn from; said as it happens.
+  tryCatch(
+    setHook(packageEvent("pheatmap", "attach"), .maidr_pheatmap_attach_hook),
+    error = function(e) NULL
+  )
+
+  # A document's own library(maidr): installed into the running knit now.
+  # A later render in this session, which loads nothing, installs it from the
+  # first plot it draws instead (see ensure_knitr_integration()).
+  if (isTRUE(getOption("knitr.in.progress"))) {
+    tryCatch(
+      ensure_knitr_integration(),
+      error = function(e) {
+        warning(
+          "maidr could not set up its knitr hooks: ", conditionMessage(e),
+          call. = FALSE
+        )
+      }
+    )
+  }
 }
 
 # Remove the quantmod onLoad hook installed in .onLoad so the package unloads
@@ -311,6 +425,24 @@ announce_masking <- function(package) {
   drop_hook("attach", .maidr_vioplot_attach_hook, package = "vioplot")
   drop_hook("onLoad", .maidr_wordcloud_onload_hook, package = "wordcloud")
   drop_hook("attach", .maidr_wordcloud_attach_hook, package = "wordcloud")
+  drop_hook("onLoad", .maidr_lattice_onload_hook, package = "lattice")
+  drop_hook("attach", .maidr_rocr_attach_hook, package = "ROCR")
+  drop_hook("attach", .maidr_pheatmap_attach_hook, package = "pheatmap")
+
+  # lattice outlives maidr, and would otherwise keep printing through a
+  # function from a namespace that is gone.
+  tryCatch(restore_lattice_print_method(), error = function(e) NULL)
+
+  # And R and grid would count pages, and markers report them, into it, and
+  # a knit that stopped with an error would keep maidr's knitr hooks.
+  tryCatch(remove_knit_page_hooks(), error = function(e) NULL)
+  tryCatch(remove_base_r_page_hook(), error = function(e) NULL)
+  if (identical(getOption("maidr.knit.replayed"), knit_page_replayed)) {
+    options(maidr.knit.replayed = NULL)
+  }
+  if (isNamespaceLoaded("knitr")) {
+    tryCatch(uninstall_knitr_integration(), error = function(e) NULL)
+  }
 }
 
 # Show startup message when package is attached via library()
@@ -319,14 +451,19 @@ announce_masking <- function(package) {
     return(invisible(NULL))
   }
 
-  packageStartupMessage(
-    "maidr ", utils::packageVersion(pkgname), " loaded\n",
-    "- ggplot2 plots open in the maidr interactive viewer automatically\n",
-    "- Base R plots are recorded; call show() to open the viewer\n",
-    "- Use maidr_off() to disable interception\n",
-    "- Use options(maidr.auto_show = FALSE) to disable permanently\n",
-    "- See ?maidr_off for more details"
-  )
+  # Not in a document being knitted, where it would be printed into the page,
+  # and where plots do not open the viewer it describes.
+  if (!isTRUE(getOption("knitr.in.progress"))) {
+    packageStartupMessage(
+      "maidr ", utils::packageVersion(pkgname), " loaded\n",
+      "- ggplot2 plots open in the maidr interactive viewer automatically\n",
+      "- lattice plots open in it too when printed at the console\n",
+      "- Base R plots are recorded; call show() to open the viewer\n",
+      "- Use maidr_off() to disable interception\n",
+      "- Use options(maidr.auto_show = FALSE) to disable permanently\n",
+      "- See ?maidr_off for more details"
+    )
+  }
 
   # maidr is normally attached at position 2, ahead of anything loaded
   # earlier, so this only fires for an explicit library(maidr, pos = ...).

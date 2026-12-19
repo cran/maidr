@@ -1,7 +1,7 @@
 Package: maidr
 Type: Package
 Title: Multimodal Access and Interactive Data Representation
-Version: 0.5.0
+Version: 0.6.1
 Authors@R: c(
     person("JooYoung", "Seo", email = "jseo1005@illinois.edu", role = c("aut", "cph", "cre")),
     person("Niranjan", "Kalaiselvan", email = "nk46@illinois.edu", role = c("aut"))
@@ -10,8 +10,9 @@ URL: https://github.com/xability/r-maidr, https://r.maidr.ai/
 BugReports: https://github.com/xability/r-maidr/issues
 Description: Provides accessible, interactive visualizations through the 'MAIDR'
     (Multimodal Access and Interactive Data Representation) system. Converts
-    'ggplot2' and Base R plots into accessible HTML/SVG formats with keyboard
-    navigation, screen reader support, and 'sonification' capabilities. Supports
+    'ggplot2' and Base R plots, and experimentally 'lattice' charts, into
+    accessible HTML/SVG formats with keyboard navigation, screen reader
+    support, and 'sonification' capabilities. Supports
     bar charts (simple, grouped, stacked), pie charts, histograms, line plots,
     step plots, scatter plots, box plots, violin plots, candlestick (OHLC)
     charts, heat maps, density/smooth curves, faceted plots,
@@ -21,25 +22,28 @@ Description: Provides accessible, interactive visualizations through the 'MAIDR'
     data exploration for users with visual impairments through multiple sensory
     modalities. For more details see the 'MAIDR' project
     <https://maidr.ai/>.
-License: GPL (>= 3)
+License: MIT + file LICENSE
 Encoding: UTF-8
 Language: en
 Depends: R (>= 4.0.0)
-Imports: base64enc, curl, ggplot2, ggplotify, grid, htmltools,
-        htmlwidgets, jsonlite, methods, shiny, stats, svglite (>=
-        2.1.1), xml2, rlang, R6
+Imports: base64enc, curl, ggplot2, ggplotify, grid, gridGraphics,
+        htmltools, htmlwidgets, jsonlite, methods, shiny, stats,
+        svglite (>= 2.1.1), systemfonts, xml2, rlang, R6, Rcpp
+LinkingTo: Rcpp
 Suggests: testthat (>= 3.0.0), lintr, styler, goodpractice, cyclocomp,
-        knitr, rmarkdown, quarto, patchwork, scales, tibble, tidyquant,
-        quantmod, TTR, zoo, xts, pkgload, hexbin, vioplot, wordcloud,
-        sm, gridGraphics, pROC, yardstick, plotly, highcharter,
-        echarts4r
+        knitr (>= 1.44), evaluate, xfun (>= 0.43), rmarkdown, quarto,
+        patchwork, scales, tibble, tidyquant, quantmod, TTR, zoo, xts,
+        pkgload, hexbin, vioplot, wordcloud, sm, pROC, ROCR, survival,
+        survminer, yardstick, dplyr, ggdist, ggraph, igraph, Hmisc,
+        plotly, highcharter, echarts4r, lattice, latticeExtra,
+        pheatmap, ComplexHeatmap, withr
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 Config/roxygen2/version: 8.1.0
-NeedsCompilation: no
-Packaged: 2026-09-29 02:29:16 UTC; jseo1005
+NeedsCompilation: yes
+Packaged: 2026-12-19 03:36:40 UTC; runner
 Author: JooYoung Seo [aut, cph, cre],
   Niranjan Kalaiselvan [aut]
 Maintainer: JooYoung Seo <jseo1005@illinois.edu>
 Repository: CRAN
-Date/Publication: 2026-09-29 21:20:22 UTC
+Date/Publication: 2026-12-19 14:20:02 UTC

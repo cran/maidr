@@ -83,7 +83,9 @@ pairing positionally. Nothing is sorted.
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="extract_base_r_axis_grid_info"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-extract_base_r_axis_grid_info'><code>BaseRPointLayerProcessor$extract_base_r_axis_grid_info()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="formula_variables"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-formula_variables'><code>BaseRPointLayerProcessor$formula_variables()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="generate_selectors"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-generate_selectors'><code>BaseRPointLayerProcessor$generate_selectors()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="legend_group_layers"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-legend_group_layers'><code>BaseRPointLayerProcessor$legend_group_layers()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="needs_reordering"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-needs_reordering'><code>BaseRPointLayerProcessor$needs_reordering()</code></a></span></li>
+  <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="plot_legend"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-plot_legend'><code>BaseRPointLayerProcessor$plot_legend()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="process"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-process'><code>BaseRPointLayerProcessor$process()</code></a></span></li>
   <li><span class="pkg-link" data-pkg="maidr" data-topic="BaseRPointLayerProcessor" data-id="resolve_coordinates"><a href='../../maidr/html/BaseRPointLayerProcessor.html#method-BaseRPointLayerProcessor-resolve_coordinates'><code>BaseRPointLayerProcessor$resolve_coordinates()</code></a></span></li>
 </ul>
@@ -147,11 +149,10 @@ whenever the caller does not, and \code{datax = TRUE} swaps them along with
 the axes -- both are constants in the function's own signature, so
 they are the labels the chart really carries rather than a guess.
 
-\code{qqplot()} has no such defaults: its are \code{deparse1(substitute(x))},
-the caller's expression, which is gone by the time the wrapper has
-recorded evaluated values. So a \code{qqplot()} the caller did not label is
-left unlabelled for the renderer's generic, on the same reasoning the
-point processor already states -- a guessed noun is worse than none.
+\code{qqplot()} has no such constants: its are \code{deparse1(substitute(x))}
+and \code{deparse1(substitute(y))}, how the caller wrote the two samples,
+which the recorded call keeps beside the values
+(\code{written_axis_titles()}).
 
 The grid is computed from the drawn pairs, not from the recorded
 arguments: those are the samples, and on \code{qqnorm} one of the two axes

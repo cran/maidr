@@ -8,8 +8,9 @@
 \description{
 The 'maidr' package provides accessible, interactive visualizations through
 the MAIDR (Multimodal Access and Interactive Data Representation) system.
-It converts 'ggplot2' and Base R plots into accessible HTML/SVG formats with
-keyboard navigation, screen reader support, and sonification capabilities.
+It converts 'ggplot2' and Base R plots, and experimentally 'lattice' charts,
+into accessible HTML/SVG formats with keyboard navigation, screen reader
+support, and sonification capabilities.
 This enables users with visual impairments to independently explore and
 understand data visualizations through multiple sensory modalities.
 }
@@ -19,7 +20,7 @@ understand data visualizations through multiple sensory modalities.
 \item \code{\link{show}}: Display an interactive MAIDR plot in the browser or RStudio Viewer
 \item \code{\link{save_html}}: Save a plot as a standalone HTML file
 \item \code{\link{run_example}}: Run interactive example plots
-\item \code{\link{maidr_on}}: Enable automatic MAIDR interception in RMarkdown
+\item \code{\link{maidr_on}}: Turn automatic MAIDR interception back on
 \item \code{\link{maidr_off}}: Disable automatic MAIDR interception
 \item \code{\link{render_maidr}}: Render MAIDR plots in Shiny applications
 \item \code{\link{maidr_output}}: Create MAIDR output container for Shiny UI
@@ -68,6 +69,7 @@ The types above are stable. The package also reads a longer list of
 charts as prototypes: none has been through a user study, and each may
 change without a deprecation period. In these docs an experimental type
 is marked [experimental] after its name; a type with no mark is stable.
+Every chart read from 'lattice' is one of them, whatever its layer type.
 Among them:
 \itemize{
 \item ggplot2 area charts [experimental]
@@ -76,12 +78,32 @@ Among them:
 \item ggplot2 Gantt charts - \code{\link{maidr_gantt}()} [experimental]
 \item ggplot2 hexbin plots [experimental]
 \item ggplot2 ROC curves - \code{\link{maidr_roc}()} [experimental]
+\item ggplot2 precision-recall curves - \code{\link{maidr_pr_curve}()}
+[experimental]
+\item ggplot2 volcano plots - \code{\link{maidr_volcano}()} [experimental]
+\item ggplot2 Manhattan plots - \code{\link{maidr_manhattan}()}
+[experimental]
+\item ggplot2 Kaplan-Meier curves - \code{\link{maidr_survival}()},
+\code{survminer::ggsurvplot()} [experimental]
+\item ggplot2 percentile bands - \code{ggdist::stat_lineribbon()},
+\code{stat_summary(geom = "ribbon", fun.data = median_hilow)}
+[experimental]
+\item ggplot2 directed graphs - \code{ggraph::ggraph()} [experimental]
 \item Base R correlograms [experimental]
 \item Base R Q-Q plots [experimental]
 \item Base R radar charts - \code{stars()} [experimental]
 \item Base R mosaic plots [experimental]
 \item Base R violin plots - \code{vioplot::vioplot()} [experimental]
 \item Base R word clouds [experimental]
+\item lattice bar charts (simple, grouped, stacked) - \code{barchart()} [experimental]
+\item lattice histograms - \code{histogram()} [experimental]
+\item lattice box plots - \code{bwplot()} [experimental]
+\item lattice scatter, line, step and lollipop plots - \code{xyplot()} [experimental]
+\item lattice density curves - \code{densityplot()} [experimental]
+\item lattice dot plots - \code{dotplot()} [experimental]
+\item lattice heat maps - \code{levelplot()} [experimental]
+\item lattice contour plots - \code{contourplot()} [experimental]
+\item lattice conditioned (multi-panel) charts - \code{y ~ x | g} [experimental]
 }
 The full list is under "Experimental Plot Types" in the README.
 }
@@ -102,7 +124,10 @@ The full list is under "Experimental Plot Types" in the README.
 The package integrates seamlessly with:
 \itemize{
 \item \strong{RStudio}: Direct display in the Viewer pane
-\item \strong{RMarkdown/Quarto}: Automatic rendering with \code{maidr_on()}
+\item \strong{R Markdown/Quarto}: \code{library(maidr)} in the document
+makes its plots accessible charts, inline in an HTML page; so does
+rendering it in a session where maidr is loaded, even only its
+namespace
 \item \strong{Shiny}: Interactive plots in Shiny apps via \code{render_maidr()}
 \item \strong{Standalone HTML}: Export plots for sharing with \code{save_html()}
 }

@@ -45,6 +45,9 @@ Ggplot2ProcessorFactory <- R6::R6Class(
         # processor reads it, and this one hands the rates back as numbers
         # with the thresholds and the areas the line has no field for.
         "roc" = Ggplot2RocLayerProcessor$new(layer_info),
+        "pr_curve" = Ggplot2PrCurveLayerProcessor$new(layer_info),
+        "percentile_band" = Ggplot2PercentileBandLayerProcessor$new(layer_info),
+        "directed_graph" = Ggplot2DirectedGraphLayerProcessor$new(layer_info),
         "area" = Ggplot2AreaLayerProcessor$new(layer_info),
         # The three area variants differ in how their bands relate, not in
         # where the numbers are read from, so one processor emits all three
@@ -52,6 +55,7 @@ Ggplot2ProcessorFactory <- R6::R6Class(
         "stacked_area" = Ggplot2AreaLayerProcessor$new(layer_info),
         "stacked_normalized_area" = Ggplot2AreaLayerProcessor$new(layer_info),
         "step" = Ggplot2StepLayerProcessor$new(layer_info),
+        "survival" = Ggplot2SurvivalLayerProcessor$new(layer_info),
         "smooth" = Ggplot2SmoothLayerProcessor$new(layer_info),
         # A field drawn as curves of constant value, the level being a
         # number on every row rather than a fill colour.
@@ -64,6 +68,10 @@ Ggplot2ProcessorFactory <- R6::R6Class(
         # rows are staggered, so it reads through a processor of its own.
         "hexbin" = Ggplot2HexbinLayerProcessor$new(layer_info),
         "point" = Ggplot2PointLayerProcessor$new(layer_info),
+        # A volcano or Manhattan plot is a scatter with a declared threshold
+        # and a name for each point; one processor emits both.
+        "volcano" = Ggplot2VolcanoLayerProcessor$new(layer_info),
+        "manhattan" = Ggplot2VolcanoLayerProcessor$new(layer_info),
         # A rug marks observations rather than pairs of them, and addresses
         # its ticks through a wrapper ggplot2 leaves unnamed, so it reads
         # through a processor of its own and emits `point`.
@@ -95,16 +103,22 @@ Ggplot2ProcessorFactory <- R6::R6Class(
         "hist",
         "line",
         "roc",
+        "pr_curve",
+        "percentile_band",
+        "directed_graph",
         "area",
         "stacked_area",
         "stacked_normalized_area",
         "step",
+        "survival",
         "smooth",
         "contour",
         "gantt",
         "heat",
         "hexbin",
         "point",
+        "volcano",
+        "manhattan",
         "rug",
         "polygon",
         "box",

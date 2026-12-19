@@ -52,12 +52,18 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
     .layout = NULL,
     .gtable = NULL,
     .adapter = NULL,
-    .format_config = NULL
+    .format_config = NULL,
+    .canvas = NULL
   ),
   public = list(
     #' @description Create an orchestrator for a ggplot2 object
     #' @param plot The ggplot2 object
-    initialize = function(plot) {
+    #' @param width,height The size to draw the chart at, in inches, or `NULL`
+    #'   for maidr's own; see [chart_canvas_size()]
+    #' @param asked Whether that size was asked for, by default when either
+    #'   side is given; see [chart_canvas_size()]
+    initialize = function(plot, width = NULL, height = NULL,
+                          asked = !is.null(width) || !is.null(height)) {
       private$.plot <- plot
 
       # The jitter recovery memoises per layer, and a layer is not enough to
@@ -86,6 +92,19 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         self$create_layer_processors()
         self$process_layers()
       }
+
+      # A ggplot2 gtable is laid out when it is drawn, so the size is only
+      # the export's; it is settled here, where the layers say whether the
+      # chart is a candlestick.
+      candlestick <- length(collect_candlestick_layers(
+        list(subplots = private$.combined_data)
+      )) > 0L
+      private$.canvas <- chart_canvas_size(width, height, candlestick = candlestick, asked = asked)
+    },
+    #' @description The size the chart is drawn at
+    #' @return A named numeric vector, `width` and `height`, in inches
+    canvas_size = function() {
+      private$.canvas
     },
     #' @description Turn each layer of the plot into a layer entry with its detected type
     detect_layers = function() {
@@ -247,14 +266,14 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         }
       }
 
-      # Suppress native R graphics window by using a null PDF device.
+      # Suppress native R graphics window by using an off-screen device that
+      # measures text as the export draws it (`open_measuring_device()`).
       # This ensures only the HTML output is displayed. `finally` guards
       # the device/tempfile cleanup against build errors.
       # Build ONCE and derive the gtable from the built object:
       # ggplotGrob() would re-run the whole ggplot_build() internally.
       current_dev <- grDevices::dev.cur()
-      null_pdf <- tempfile(fileext = ".pdf")
-      grDevices::pdf(null_pdf, width = 7, height = 5)
+      open_measuring_device(7, 5)
       built_final <- tryCatch(
         {
           built <- ggplot2::ggplot_build(plot_for_render)
@@ -264,7 +283,6 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         finally = {
           grDevices::dev.off()
           if (current_dev > 1) grDevices::dev.set(current_dev)
-          unlink(null_pdf)
         }
       )
 
@@ -305,31 +323,40 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
       # may be empty; labels are only resolved after ggplot_build().
       built_labels <- built$plot$labels
 
-      # Extract x label: try built labels first, then user labels, then mapping
-      x_label <- built_labels$x
+      # Extract x label: the scale's name, as ggplot2 titles the axis by it
+      # before `labs()`; then built labels, then user labels, then mapping
+      x_label <- axis_scale_title(built, "x") %||% built_labels$x
       if (is.null(x_label)) x_label <- private$.plot$labels$x
       if (is.null(x_label) && !is.null(private$.plot$mapping$x)) {
         x_label <- rlang::as_label(private$.plot$mapping$x)
       }
       if (is.null(x_label)) x_label <- ""
 
-      # Extract y label: try built labels first, then user labels, then mapping
-      y_label <- built_labels$y
+      # Extract y label: the scale's name, then built labels, then user
+      # labels, then mapping
+      y_label <- axis_scale_title(built, "y") %||% built_labels$y
       if (is.null(y_label)) y_label <- private$.plot$labels$y
       if (is.null(y_label) && !is.null(private$.plot$mapping$y)) {
         y_label <- rlang::as_label(private$.plot$mapping$y)
       }
       if (is.null(y_label)) y_label <- ""
 
-      # Extract title/subtitle/caption from built labels (includes user labs())
+      # Extract title/subtitle/caption from built labels (includes user
+      # labs()), each read as written where it is plotmath
+      # (`plotmath_text()`): `labs(title = quote(alpha^2))` stopped the
+      # reading, and an `expression()` the payload, so the chart was drawn
+      # as a picture.
       plot_title <- built_labels$title
       if (is.null(plot_title)) plot_title <- private$.plot$labels$title
+      plot_title <- plotmath_text(plot_title)
 
       plot_subtitle <- built_labels$subtitle
       if (is.null(plot_subtitle)) plot_subtitle <- private$.plot$labels$subtitle
+      plot_subtitle <- plotmath_text(plot_subtitle)
 
       plot_caption <- built_labels$caption
       if (is.null(plot_caption)) plot_caption <- private$.plot$labels$caption
+      plot_caption <- plotmath_text(plot_caption)
 
       layout <- list(
         title = if (!is.null(plot_title)) plot_title else "",
@@ -399,14 +426,16 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
           layer_type <- private$.adapter$detect_layer_type(layer, private$.plot)
         }
 
-        # Build axes with optional format config (nested per-axis)
+        # Build axes with optional format config (nested per-axis), keyed as
+        # this layer's axes are (`layer_format_config()`)
         layer_axes <- result$axes
-        if (!is.null(private$.format_config)) {
+        format_config <- layer_format_config(private$.format_config, private$.plot, layer_type)
+        if (!is.null(format_config)) {
           layer_axes <- attach_axis_format(
-            layer_axes, "x", private$.format_config$x
+            layer_axes, "x", format_config$x
           )
           layer_axes <- attach_axis_format(
-            layer_axes, "y", private$.format_config$y
+            layer_axes, "y", format_config$y
           )
         }
         validate_axes(layer_axes, context = "ggplot2 orchestrator")
@@ -451,7 +480,9 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         # Collapse multiple line layers (e.g. candlestick + several MAs)
         # into one multi-series line layer so the JS frontend announces
         # them as one multiline layer (matching py-maidr).
-        single_subplot <- collapse_lines_to_multiseries(single_subplot)
+        single_subplot <- collapse_lines_to_multiseries(
+          single_subplot, private$.layout$axes
+        )
         private$.combined_data <- list(list(single_subplot))
       } else {
         # Faceted/patchwork plots already have the correct 2D grid format
@@ -473,8 +504,15 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         subplots = private$.combined_data
       )
 
-      if (!is.null(private$.layout$title) && nzchar(private$.layout$title)) {
-        maidr_obj$title <- private$.layout$title
+      # A composition without `plot_annotation()` takes the title all of its
+      # plots carry, when they carry one (`shared_subplot_title()`).
+      title <- private$.layout$title
+      untitled <- !(is.character(title) && length(title) == 1L && nzchar(title))
+      if (self$is_patchwork_plot() && untitled) {
+        title <- shared_subplot_title(unlist(private$.combined_data, recursive = FALSE))
+      }
+      if (!is.null(title) && nzchar(title)) {
+        maidr_obj$title <- title
       }
       if (!is.null(private$.layout$subtitle) && nzchar(private$.layout$subtitle)) {
         maidr_obj$subtitle <- private$.layout$subtitle
@@ -555,12 +593,12 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         }
       }
 
-      # Suppress native R graphics window by using a null PDF device.
+      # Suppress native R graphics window by using an off-screen device that
+      # measures text as the export draws it (`open_measuring_device()`).
       # Build ONCE and derive the gtable from the built object; `finally`
       # guards cleanup against build errors.
       current_dev <- grDevices::dev.cur()
-      null_pdf <- tempfile(fileext = ".pdf")
-      grDevices::pdf(null_pdf, width = 7, height = 5)
+      open_measuring_device(7, 5)
       built <- tryCatch(
         {
           built_plot <- ggplot2::ggplot_build(plot_for_render)
@@ -570,7 +608,6 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
         finally = {
           grDevices::dev.off()
           if (current_dev > 1) grDevices::dev.set(current_dev)
-          unlink(null_pdf)
         }
       )
 
@@ -594,19 +631,16 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
     #' @description Process a patchwork multipanel plot using utility functions
     #' @return NULL (sets internal state)
     process_patchwork_plot = function() {
-      # Minimal layout information
+      # The composition's own title, subtitle and caption, which
+      # `plot_annotation()` sets (`patchwork_annotation_text()`). Its
+      # `labels` are those of the plot added last, so a grid of titled plots
+      # was named after its last plot. A title every plot carries is the
+      # composition's too, once the plots are read (`generate_maidr_data()`).
+      annotation <- patchwork_annotation_text(private$.plot)
       private$.layout <- list(
-        title = if (!is.null(private$.plot$labels$title)) private$.plot$labels$title else "",
-        subtitle = if (!is.null(private$.plot$labels$subtitle)) {
-          private$.plot$labels$subtitle
-        } else {
-          NULL
-        },
-        caption = if (!is.null(private$.plot$labels$caption)) {
-          private$.plot$labels$caption
-        } else {
-          NULL
-        },
+        title = annotation$title %||% "",
+        subtitle = annotation$subtitle,
+        caption = annotation$caption,
         axes = list()
       )
 
@@ -620,10 +654,10 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
       # `reorder_patchwork_leaves()`).
       plot_for_render <- reorder_patchwork_leaves(plot_for_render)
 
-      # Suppress native R graphics window by using a null PDF device
+      # Suppress native R graphics window by using an off-screen device that
+      # measures text as the export draws it (`open_measuring_device()`)
       current_dev <- grDevices::dev.cur()
-      null_pdf <- tempfile(fileext = ".pdf")
-      grDevices::pdf(null_pdf, width = 7, height = 5)
+      open_measuring_device(7, 5)
 
       tryCatch(
         {
@@ -637,7 +671,6 @@ Ggplot2PlotOrchestrator <- R6::R6Class(
           # Close null device and restore previous device
           grDevices::dev.off()
           if (current_dev > 1) grDevices::dev.set(current_dev)
-          unlink(null_pdf)
         }
       )
 

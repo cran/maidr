@@ -29,8 +29,12 @@ the results into a comprehensive interactive plot.
     \item \href{#method-BaseRPlotOrchestrator-get_layers}{\code{BaseRPlotOrchestrator$get_layers()}}
     \item \href{#method-BaseRPlotOrchestrator-get_plot_calls}{\code{BaseRPlotOrchestrator$get_plot_calls()}}
     \item \href{#method-BaseRPlotOrchestrator-get_gtable}{\code{BaseRPlotOrchestrator$get_gtable()}}
+    \item \href{#method-BaseRPlotOrchestrator-canvas_size}{\code{BaseRPlotOrchestrator$canvas_size()}}
+    \item \href{#method-BaseRPlotOrchestrator-picture_size}{\code{BaseRPlotOrchestrator$picture_size()}}
+    \item \href{#method-BaseRPlotOrchestrator-picture_title}{\code{BaseRPlotOrchestrator$picture_title()}}
     \item \href{#method-BaseRPlotOrchestrator-get_grob_for_layer}{\code{BaseRPlotOrchestrator$get_grob_for_layer()}}
     \item \href{#method-BaseRPlotOrchestrator-unsupported_layer_flags}{\code{BaseRPlotOrchestrator$unsupported_layer_flags()}}
+    \item \href{#method-BaseRPlotOrchestrator-fills_read_curve}{\code{BaseRPlotOrchestrator$fills_read_curve()}}
     \item \href{#method-BaseRPlotOrchestrator-has_unsupported_layers}{\code{BaseRPlotOrchestrator$has_unsupported_layers()}}
     \item \href{#method-BaseRPlotOrchestrator-unsupported_group_indices}{\code{BaseRPlotOrchestrator$unsupported_group_indices()}}
     \item \href{#method-BaseRPlotOrchestrator-resolve_fallback_scope}{\code{BaseRPlotOrchestrator$resolve_fallback_scope()}}
@@ -47,13 +51,24 @@ the results into a comprehensive interactive plot.
   Create an orchestrator for the calls recorded on a device
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
-    \preformatted{BaseRPlotOrchestrator$new(device_id = grDevices::dev.cur())}
+    \preformatted{BaseRPlotOrchestrator$new(
+  device_id = grDevices::dev.cur(),
+  width = NULL,
+  height = NULL,
+  asked = !is.null(width) || !is.null(height)
+)}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{device_id}}{Graphics device ID}
+      \item{\code{width, height}}{The size to draw the chart at, in inches, or \code{NULL}
+for maidr's own; see \code{\link[=chart_canvas_size]{chart_canvas_size()}}}
+      \item{\code{asked}}{Whether that size was asked for, by default when either
+side is given. A chart too small for a size not asked for is drawn
+larger (\code{base_r_page_that_fits()}); one too small for a size asked
+for stops.}
     }
     \if{html}{\out{</div>}}
   }
@@ -322,7 +337,80 @@ HIGH-level calls
     \if{html}{\out{</div>}}
   }
   \subsection{Returns}{
-    A gtable, or NULL when nothing was recorded
+    A gtable, or NULL when nothing was recorded. Stops when the
+chart is too small for R to draw at a size asked for (see
+\code{\link[=base_r_drawing_grob]{base_r_drawing_grob()}}); one not asked for is enlarged to fit
+(\code{\link[=base_r_page_that_fits]{base_r_page_that_fits()}}). Stops too when the chart cannot be
+drawn again, with the reason, every time it is asked for: the
+chart is then drawn as a picture, with a warning that says so
+(\code{\link[=build_interactive_svg]{build_interactive_svg()}}), rather than empty.
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-BaseRPlotOrchestrator-canvas_size"></a>}}
+\if{latex}{\out{\hypertarget{method-BaseRPlotOrchestrator-canvas_size}{}}}
+\subsection{\code{BaseRPlotOrchestrator$canvas_size()}}{
+  The size the chart is drawn at
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{BaseRPlotOrchestrator$canvas_size()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named numeric vector, \code{width} and \code{height}, in inches
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-BaseRPlotOrchestrator-picture_size"></a>}}
+\if{latex}{\out{\hypertarget{method-BaseRPlotOrchestrator-picture_size}{}}}
+\subsection{\code{BaseRPlotOrchestrator$picture_size()}}{
+  The size a picture of the chart is drawn at, in place of
+a chart maidr cannot read or export
+
+The picture draws every recorded call again, as R drew them, and is
+held to the chart's size as the chart is: too small for a size asked
+for, it stops; too small for one no one asked for, it is drawn larger,
+with a message naming the size. A picture R cannot draw at any size
+is drawn at the chart's, as before: it shows what R draws of it.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{BaseRPlotOrchestrator$picture_size()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    A named numeric vector, \code{width} and \code{height}, in inches
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-BaseRPlotOrchestrator-picture_title"></a>}}
+\if{latex}{\out{\hypertarget{method-BaseRPlotOrchestrator-picture_title}{}}}
+\subsection{\code{BaseRPlotOrchestrator$picture_title()}}{
+  The name of a picture of the chart, drawn in place of a
+chart that could not be made interactive
+
+The picture holds the page R shows, the last one, and is named by
+what is drawn on it: the title R drew over its panels, with
+\code{title(outer = TRUE)} or \code{mtext(outer = TRUE)} along the top; else,
+for one panel, by its title, and for several, by each panel R drew in
+turn, an untitled one called so: "2 panels: Sales 2023, Costs 2024".
+A panel's title is the one a \code{title()} written after its plot gave
+it, or else its plot's own; a plot
+drawn over a panel's, after \code{par(new = TRUE)}, with \code{add = TRUE} or
+sent back to it with \code{par(mfg = )}, is in that panel, which is named
+by the first title drawn on it. The chart's own title is, for several
+panels, only one drawn over them, which would leave a picture of
+panels without one unnamed; and maidr's grid of cells counts a panel
+spanning two cells twice, and an empty cell as a panel.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{BaseRPlotOrchestrator$picture_title()}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    One string, or NULL when the chart has no title
   }
 }
 
@@ -365,6 +453,40 @@ disappear from the accessible output, so they count as unsupported.
   }
   \subsection{Returns}{
     Logical vector, one entry per detected layer
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-BaseRPlotOrchestrator-fills_read_curve"></a>}}
+\if{latex}{\out{\hypertarget{method-BaseRPlotOrchestrator-fills_read_curve}{}}}
+\subsection{\code{BaseRPlotOrchestrator$fills_read_curve()}}{
+  Whether a \code{polygon()} fills a curve its plot already reads
+
+\verb{d <- density(x); plot(d); polygon(d, col = ...)} is how Base R shades
+the area under a density curve: the polygon is drawn through the
+curve's own points, so it says nothing the curve layer does not. It
+counted as an overlay maidr could not read, and the whole chart was
+drawn as a picture. A polygon whose points are those of a curve read
+from the same plot is left out of the reading, as a legend is, and
+drawn as it was. Any other polygon still counts as data maidr cannot
+read, a polygon closed down to a baseline among them:
+\code{polygon(c(d$x, rev(d$x)), c(d$y, rep(0, n)))} has points the curve
+does not.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{BaseRPlotOrchestrator$fills_read_curve(layer)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{layer}}{A detected layer entry}
+    }
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    TRUE when the layer is a \code{polygon()} through the points of a
+line or smooth layer of the same plot
   }
 }
 

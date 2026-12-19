@@ -9,7 +9,7 @@
 
 ## Overview
 
-maidr (Multimodal Access and Interactive Data Representation) makes data visualizations accessible to users with visual impairments. It converts ggplot2 and Base R plots into interactive, accessible HTML/SVG formats with keyboard navigation, screen reader support, and sonification. maidr for R is the R binding of [MAIDR](https://maidr.ai/), the JavaScript core developed by the (x)Ability Design Lab at the University of Illinois Urbana-Champaign; the same accessibility layer is available for Python as [py-maidr](https://py.maidr.ai/).
+maidr (Multimodal Access and Interactive Data Representation) makes data visualizations accessible to users with visual impairments. It converts ggplot2 and Base R plots, and experimentally lattice charts, into interactive, accessible HTML/SVG formats with keyboard navigation, screen reader support, and sonification. maidr for R is the R binding of [MAIDR](https://maidr.ai/), the JavaScript core developed by the (x)Ability Design Lab at the University of Illinois Urbana-Champaign; the same accessibility layer is available for Python as [py-maidr](https://py.maidr.ai/).
 
 The package provides two main functions:
 
@@ -33,6 +33,10 @@ pak::pak("xability/r-maidr")
 # Alternative: using pacman (auto-installs if missing)
 pacman::p_load_gh("xability/r-maidr")
 ```
+
+The development version is built from source, and maidr includes C++ code,
+so this needs a compiler: Rtools on Windows, the Xcode command line tools
+on macOS.
 
 ## Usage
 
@@ -96,35 +100,263 @@ An echarts4r chart is switched to ECharts' SVG renderer, which MAIDR needs to
 highlight the mark being read. While an echarts4r chart shows its legend, the
 visual highlight is off; audio, text and braille are not affected.
 
+An echarts4r fan chart -- a median line with bands drawn as stacked areas --
+is read as a percentile band once `percentile_bands` names its series and the
+quantiles of each band's edges. The option needs maidr.js 4.15.0 or later,
+the version bundled with this package; with an older one pinned by
+`maidr.cdn_version` it is ignored with a warning. See `?maidr_htmlwidget`.
+
+``` r
+library(maidr)
+library(echarts4r)
+
+# A median and a 90% band drawn as a stacked area
+fan <- data.frame(
+  week = paste("Week", 1:8),
+  median = c(10, 12, 13, 15, 16, 18, 19, 21),
+  lower = c(8, 9, 9, 10, 10, 11, 11, 12)
+)
+fan$width <- 2 * (fan$median - fan$lower)
+
+fan |>
+  e_charts(week) |>                    # a category x axis
+  e_line(median, name = "Median") |>
+  e_line(lower, stack = "band", name = "lower", symbol = "none",
+         lineStyle = list(opacity = 0)) |>
+  e_area(width, stack = "band", name = "90% interval", symbol = "none") |>
+  maidr_htmlwidget(
+    percentile_bands = list(
+      median = "Median",
+      bands = data.frame(series = "90% interval", lower = 0.05, upper = 0.95)
+    )
+  )
+```
+
+### lattice
+
+A lattice chart is used the way a ggplot2 object is: printing it opens the
+maidr viewer, and `show()` and `save_html()` take it. Every lattice chart type
+maidr reads is experimental; the lattice table under
+[Experimental Plot Types](#experimental-plot-types) lists them.
+
+``` r
+library(maidr)
+library(lattice)
+
+cylinders <- as.data.frame(table(Cylinders = mtcars$cyl))
+
+p <- barchart(
+  Freq ~ Cylinders,
+  data = cylinders,
+  origin = 0,
+  main = "Cars by Cylinder Count",
+  ylab = "Count"
+)
+
+# Printing the chart opens it in the maidr viewer
+p
+
+# show() is the explicit form; save_html() writes it to a file
+show(p)
+save_html(p, "cylinders.html")
+```
+
+A conditioned chart, such as `xyplot(mpg ~ wt | factor(cyl), mtcars)`, is
+read one panel at a time: each panel is a subplot of its own, named after its
+strip.
+
+### Chart size
+
+A chart is drawn at 7 x 5 inches unless you give it a size, in inches as
+`ggplot2::ggsave()` takes one, and its SVG is 72 pixels to the inch (in a
+knitted page it is shown at the size of the chunk's figure instead). The
+size is the room the chart is laid out in; the data, titles and axis labels
+a reader hears are the same at every size. Only a lattice chart conditioned
+on one variable with no `layout =` changes for a reader: lattice arranges
+its panels for the shape of the page, and the order a reader moves through
+them follows, so give it `layout =` to keep one. A side over 50 in is
+refused, as `ggsave()` refuses one, since it is most likely pixels.
+
+``` r
+show(p, width = 10, height = 4)
+save_html(p, "wide.html", width = 10, height = 4)
+
+# Base R: draw, then show at a size
+barplot(table(mtcars$cyl))
+show(width = 6, height = 4)
+
+# Shiny: the chart's size; maidr_output()'s width and height size the output
+output$plot <- render_maidr(p, fig_width = 10, fig_height = 4)
+```
+
+In R Markdown and Quarto the chunk's `fig.width` and `fig.height` set it.
+Nothing else does: not the device a Base R chart was drawn on, nor the
+window or Shiny output a chart is shown in, which shrinks a wider chart to
+fit. A candlestick chart is never drawn smaller than 12 x 6 in; asked for
+less (in a document, by the chunk's own options), maidr says in a message
+the size it used. A Base R chart too small for its margins and text, or
+for the cells a `layout()` sizes with `lcm()`, at the size you ask for is
+an error naming the size. With no size asked for, one too small for 7 x 5
+in, such as a `par(mfrow)` grid of five rows, is drawn larger, at 7 x 7 in
+or the smallest larger size that leaves each of its plots room to be seen,
+and a message names the size.
+
+### Hover mode
+
+By default, moving the pointer over a chart moves the reader's position
+with it, and the highlight, sound and announcement follow. `hover_mode`
+sets how a chart starts instead: `"click"` moves the reader only where they
+click, and `"off"` leaves the pointer out of it, so only the keyboard moves
+them. It is the chart's starting value for the reader's own Hover Mode
+setting, not a lock on it: a reader who has changed that setting keeps
+theirs.
+
+``` r
+show(p, hover_mode = "click")
+save_html(p, "quiet.html", hover_mode = "off")
+output$plot <- render_maidr(p, hover_mode = "click")
+maidr_htmlwidget(w, hover_mode = "click")   # highcharter and echarts4r
+
+# Every chart that sets none, R Markdown and Quarto documents included
+options(maidr.hover_mode = "click")
+```
+
+Left unset, nothing is written and the reader's setting decides. maidr.js
+reads it from 4.15.0, the version bundled with this package; an older one,
+which `maidr.cdn_version` can pin, ignores it.
+
+### R Markdown and Quarto
+
+`library(maidr)` in a setup chunk is all a document needs. Every plot it
+draws, with ggplot2, lattice or Base R, becomes an accessible chart:
+
+```` markdown
+```{r setup, include = FALSE}
+library(maidr)
+library(ggplot2)
+```
+
+```{r cars, fig.cap = "Cars by cylinder count"}
+ggplot(mtcars, aes(factor(cyl))) + geom_bar()
+```
+````
+
+- **Charts are part of the page.** In HTML output (`html_document`,
+  bookdown, Quarto, reveal.js, ioslides, slidy, flexdashboard and Quarto
+  dashboards) each chart is an `<svg>` in the page, not an iframe, and the
+  page loads maidr.js once however many charts it has: from the document's
+  `_files` folder, or embedded in it when the document is `self_contained`
+  or uses `embed-resources`. **Tab** moves into a chart and **Shift+Tab**
+  out of it. While a chart has the focus, its keys go to the chart, not to
+  the slide deck, book or website around it.
+- **Several charts in a chunk.** A chunk can return a chart, `print()`
+  several in a loop, or draw several Base R charts. Each takes the place of
+  its own figure, with that figure's caption, alt text and number, so
+  `fig.cap`, `fig.alt`, bookdown's `\@ref(fig:label)` and Quarto's `@fig-`
+  references work as they do for images. A figure that is not one chart
+  maidr can read, such as a grid drawing or a chart something else was drawn
+  over, stays knitr's image. In R Markdown and bookdown a chart's caption is
+  plain text: Markdown, maths and `\@ref()` inside `fig.cap` are shown as
+  written. A bookdown text reference, `fig.cap = "(ref:label)"`, brings
+  them in, as Quarto does for the caption of a chart in a `fig-` chunk,
+  which it writes itself.
+- **Size.** A chart is drawn at its chunk's `fig.width` and `fig.height`
+  (or `fig.asp`, `fig.dim`, R Markdown's `fig_width`/`fig_height` and
+  Quarto's `fig-width`/`fig-height`), in inches, as knitr draws figures:
+  7 x 5 in in `html_document` and Quarto's HTML, but 3 x 3 in in
+  `html_vignette`, small enough that a Base R chart shows fewer tick labels
+  unless a chunk sets a larger size. It is shown at the size knitr shows
+  the chunk's figure: `fig.width` times `dpi` over `fig.retina` pixels
+  wide, which is 96 pixels to the inch in R Markdown's and Quarto's HTML,
+  so `dpi` (Quarto's `fig-dpi`) changes it as it changes a figure.
+  `out.width` sets the width a chart is shown at, wider or narrower than
+  its own, and `out.height` its height, keeping its shape; `fig.align`
+  aligns it. In a Quarto reveal.js deck a chart alone on a slide is
+  stretched as Quarto stretches a lone figure (`auto-stretch`, read from
+  the document's own front matter), and in a Quarto dashboard a chart fills
+  its card as an image does, each less the room maidr's text takes below
+  the chart. A chart wider than the page still shrinks to
+  fit it, even where Quarto's `fig-responsive: false` keeps an image from
+  shrinking, so that a reader on a phone or with the page magnified need
+  not scroll sideways through it. See [Chart size](#chart-size) for what
+  the size changes.
+- **Cache and animations.** A chunk cached with `cache = TRUE` brings its
+  charts back; one cached with `cache = 1` or `cache = 2` shows knitr's
+  static figures when it is rendered again from the cache.
+  `fig.show = "animate"` stays knitr's animation.
+- **Static figures are SVG.** In HTML output maidr records a chunk's
+  figures with svglite instead of knitr's default png, so the ones that stay
+  images are vector images too. A device a chunk names (`dev = "png"`), a
+  document device other than png, and the device of a cached chunk, of an
+  animation and of a chunk that crops its figures or uses `fig.process`
+  are kept. To keep png for every chunk, set `options(maidr.knitr_dev = FALSE)`
+  before rendering or in the setup chunk.
+- **Other outputs.** In PDF, Word, Markdown (`github_document`), EPUB and
+  xaringan output, plots are knitr's figures, as without maidr. HTML that
+  cannot hold a chart in the page, such as an HTML fragment or pagedown,
+  keeps each chart in an iframe of its own.
+- **Return or print a chart; do not `show()` it.** A chart a document
+  returns or prints never opens the viewer. `show()` still does: in a
+  document it opens a browser during the render and puts nothing in the
+  page.
+- **Turning it off.** `maidr_off()` in a chunk knits the chunks after it as
+  they would be without maidr, and `maidr_on()` turns maidr back on.
+  `maidr_off()` lasts for the R session, not only the document: a later
+  document rendered in the same session, such as a later vignette of
+  `R CMD build`, stays off too, so a document that turns maidr off should
+  end with `maidr_on()`. Documents that call `maidr_on()` in their setup
+  chunk keep working; the call is no longer needed there.
+- **A session with maidr loaded.** Any document rendered in an R session
+  where maidr is loaded -- by `library(maidr)` at the console, or by
+  loading its namespace alone, as a package that imports maidr does -- gets
+  charts and svglite figures, whether or not it loads maidr itself.
+  `options(maidr.auto_show = FALSE)` before the render prevents that, and
+  `options(maidr.knitr_dev = FALSE)` keeps png figures.
+
 ## How maidr hooks into your session
 
 - **Console.** `library(maidr)` is all it takes. Printing a ggplot2 object,
   by typing `p` or `print(p)`, opens it in the maidr viewer; `show(p)` is the
   explicit form. Base R plotting calls are recorded, and `show()` with no
-  argument opens the recorded chart. `save_html()` writes either kind to a
+  argument opens the recorded chart. `save_html()` writes any of them to a
   file.
-- **R Markdown and Quarto.** Call `maidr_on()` once in a setup chunk. It
-  installs the knitr hooks that turn every plot the document draws into an
-  accessible chart; `library(maidr)` alone does not install them.
+- **lattice.** Printing a lattice chart opens the viewer too, through
+  lattice's own `print.function` option, which maidr sets once lattice is
+  loaded. A print that shares its page with other charts (`split`,
+  `position`, `more = TRUE`, `newpage = FALSE`), a print into a file device
+  such as `pdf()` or `png()`, and `plot(p)`, which lattice does not route
+  through that option, are drawn by lattice as before, and so is a chart
+  maidr cannot read.
+- **R Markdown and Quarto.** `library(maidr)` in a setup chunk is enough.
+  Every plot the document draws becomes an accessible chart in place of its
+  figure, including charts printed with `print(p)` in a loop and several
+  Base R charts in one chunk; see
+  [R Markdown and Quarto](#r-markdown-and-quarto).
 - **Shiny.** Put `maidr_output()` in the UI and `render_maidr()` in the
-  server; see `vignette("shiny-integration", package = "maidr")`.
+  server, with its expression returning the ggplot2 or lattice chart rather
+  than printing it; see `vignette("shiny-integration", package = "maidr")`.
 - **Turning it off.** `maidr_off()` stops interception for the session and
   `maidr_on()` starts it again. `options(maidr.ggplot2 = FALSE)` leaves
-  ggplot2 printing alone, `options(maidr.base_r = FALSE)` stops recording
-  Base R calls, and `options(maidr.auto_show = FALSE)`, in `.Rprofile` to
-  make it permanent, turns everything off. See `?"maidr-options"`.
+  ggplot2 printing alone, `options(maidr.lattice = FALSE)` leaves lattice
+  printing alone, `options(maidr.base_r = FALSE)` stops recording Base R
+  calls, and `options(maidr.auto_show = FALSE)`, in `.Rprofile` to make it
+  permanent, turns everything off. See `?"maidr-options"`.
 - **What gets masked.** Attaching maidr puts its own copies of the Base R
   plotting functions, and of `methods::show()`, ahead of the originals; R
   lists them at `library(maidr)`. Each records the call and passes through
   to the original, and `show()` hands anything that is not a plot back to
   `methods::show()`. In a script or a package call `maidr::show()` by name,
-  and attach vioplot, wordcloud or quantmod *before* maidr, or their own
-  functions mask the wrappers and their charts go unrecorded. See
+  and attach vioplot, wordcloud, quantmod or ROCR *before* maidr, or their
+  own functions mask the wrappers and their charts go unrecorded -- ROCR's
+  `plot()` masks maidr's for every chart, not only its own. See
   [`?"base-r-wrappers"`](https://r.maidr.ai/reference/base-r-wrappers.html).
 
 ## Supported plot types
 
-maidr supports a wide range of visualization types in both ggplot2 and Base R:
+maidr supports a wide range of visualization types in both ggplot2 and Base R,
+in the two tables below. It also reads lattice charts, but only as
+experimental types, so lattice has no column here: its charts are listed under
+[Experimental Plot Types](#experimental-plot-types).
 
 ### Basic Plot Types
 | Plot Type | ggplot2 | Base R |
@@ -169,11 +401,12 @@ graphics with a one-time advisory.
 
 Everything in the two tables above predates the plot coverage roadmap
 ([#137](https://github.com/xability/r-maidr/issues/137)) and has been exercised
-by real readers over real charts. Everything below was added by that roadmap
-and the base R sweeps that followed it
+by real readers over real charts. Everything below was added by that roadmap,
+by the base R sweeps that followed it
 ([#251](https://github.com/xability/r-maidr/issues/251),
-[#262](https://github.com/xability/r-maidr/issues/262)), most inside a few
-weeks.
+[#262](https://github.com/xability/r-maidr/issues/262)) or with the lattice
+reading ([#333](https://github.com/xability/r-maidr/issues/333)), most inside
+a few weeks.
 
 Each was measured against the chart it reads — that is what the issues and the
 tests record. But measuring that a reading is *faithful to the drawing* is a
@@ -199,12 +432,18 @@ own, as they do here.
 | `stacked_normalized_area` | `geom_area(position = "fill")` |
 | `stacked_normalized_bar` | `geom_bar(position = "fill")` |
 | `contour` | `geom_contour()`, `geom_density_2d()` |
-| `error_bar` | `geom_errorbar()`, `geom_errorbarh()`, `geom_linerange()`, `geom_pointrange()`, `geom_crossbar()`, `geom_ribbon()` as a band |
+| `directed_graph` | `ggraph::ggraph()` of a directed graph (the node layer; edges are read from the graph) |
+| `error_bar` | `geom_errorbar()`, `geom_errorbarh()`, `geom_linerange()`, `geom_pointrange()`, `geom_crossbar()`, `geom_ribbon()` as a band other than a `median_hilow` summary |
 | `gantt` | `geom_segment()`, `geom_curve()`, `maidr_gantt()` |
 | `hexbin` | `geom_hex()`, `stat_bin_2d()` |
+| `manhattan` | `maidr_manhattan()` |
+| `percentile_band` | `ggdist::stat_lineribbon()`, `ggdist::geom_lineribbon()` of a `median_qi()` summary, `stat_summary(geom = "ribbon", fun.data = median_hilow)` (with its `stat_summary()` median line) |
 | `polygon` | `geom_polygon()` |
+| `pr_curve` | `maidr_pr_curve()`, `autoplot()` of a `yardstick::pr_curve()` |
 | `roc` | `maidr_roc()`, `pROC::ggroc()`, `autoplot()` of a `yardstick::roc_curve()` |
 | `rug` | `geom_rug()` |
+| `survival` | `maidr_survival()` of a `survfit` object or of data, a `survminer::ggsurvplot()` figure: one Kaplan-Meier curve per stratum, with its censored times and, when drawn, its confidence band |
+| `volcano` | `maidr_volcano()` |
 
 #### Base R
 
@@ -215,6 +454,7 @@ own, as they do here.
 | `conditional_density` | `cdplot()` |
 | `correlogram` | `acf()`, `pacf()`, `ccf()` |
 | `cumulative_periodogram` | `cpgram()` |
+| `directed_graph` | igraph's `plot()` of a directed graph (circle vertices) |
 | `dot` | `dotchart()` (ungrouped) |
 | `filled_contour` | `filled.contour()` |
 | `fourfold` | `fourfoldplot()` (2x2 tables, `std = "ind.max"` / `"all.max"`) |
@@ -227,22 +467,61 @@ own, as they do here.
 | `qqline` | `qqline()` |
 | `radar` | `stars()` |
 | `residual` | `assocplot()` (two-way tables) |
+| `rocr_performance` | ROCR's `plot()` of a `performance` object: a `pr_curve` layer for `performance(pred, "prec", "rec")`, a line for any other measure (attach ROCR before maidr) |
 | `spectral_density` | `spectrum()` |
 | `spine` | `spineplot()` |
 | `stacked_normalized_bar` | `barplot()` of proportions |
 | `strip` | `stripchart()` |
 | `subseries` | `monthplot()` |
+| `survival` | survival's `plot()` of a `survfit` object: one Kaplan-Meier curve per stratum, with its censored times and, when drawn, its confidence band |
 | `termplot` | `termplot()` |
 | `violin` | `vioplot::vioplot()` |
 | `word_cloud` | `wordcloud::wordcloud()` |
 
+#### lattice
+
+Every chart maidr reads from lattice is experimental, including those read as
+a layer type that is stable for ggplot2 and Base R: a `barchart()` is emitted
+as the same `bar` layer as `barplot()`, but reading what lattice drew, panel
+by panel and group by group, is new.
+
+| Layer type | Drawn by |
+|-----------|----------|
+| `bar` | `barchart()` without `groups`, `histogram()` of a factor with one bar per level |
+| `dodged_bar` | `barchart()` with `groups` |
+| `stacked_bar` | `barchart()` with `groups` and `stack = TRUE`, `barchart()` of a table or matrix |
+| `hist` | `histogram()` |
+| `point` | `xyplot()`, `stripplot()`, `qqmath()`, `qq()`, `dotplot()` with several values on a level |
+| `line` | `xyplot(type = "l")` and the lines of `"b"`, `"o"` and `"a"`, `xyplot()` of a time series, and the same `type`s on `stripplot()`, `dotplot()`, `qqmath()` and `qq()` |
+| `step` | `xyplot(type = "s")`, `xyplot(type = "S")` |
+| `box` | `bwplot()` |
+| `heat` | `levelplot()`, `contourplot(region = TRUE)` |
+| `contour` | `contourplot()`, `levelplot(contour = TRUE)` |
+| `smooth` | `densityplot()`, and `xyplot()`, `qqmath()` and `qq()` with `type = "r"`, `"smooth"` or `"spline"` on numeric axes |
+| `dot` | `dotplot()` with one value per level |
+| `lollipop` | `xyplot(type = "h")`, and `type = "h"` on `stripplot()`, `dotplot()`, `qqmath()` and `qq()` |
+
+A conditioned chart (`y ~ x | g`) is read one panel at a time, each panel a
+subplot, laid out as lattice lays them out; `groups` gives one point layer per
+group, or one series per group on a line or curve -- one layer per group when
+the groups' curves share no x value, since Up and Down only move between
+series that meet at the x being read. A chart laid out over
+several pages is read from its first page, with a warning. What the reading
+does not cover is shown as a static image: `cloud()`, `wireframe()`,
+`splom()`, `parallelplot()`, a panel function of your own or one such as
+`panel.violin`, `levelplot(useRaster = TRUE)`, latticeExtra layers and
+compositions, a fit (`type = "r"`, `"smooth"` or `"spline"`) over a factor
+axis, as on a `stripplot()` or `dotplot()`, and a panel that fails to draw.
+
 The split is the diff of each factory's `get_supported_types()` against
 `8de0e98`, the last commit on `main` before
-[#137](https://github.com/xability/r-maidr/issues/137) was filed.
-`tests/testthat/test-plot-type-stability.R` fails if a supported type appears
-in neither the stable tables nor the experimental ones, so a new layer type has
-to be placed deliberately rather than inherit either promise by being
-forgotten.
+[#137](https://github.com/xability/r-maidr/issues/137) was filed. The lattice
+factory came later, so every type it reads is experimental.
+`tests/testthat/test-plot-type-stability.R` checks all three factories —
+ggplot2, Base R and lattice — and fails if a type one of them supports
+appears in neither the stable tables nor its experimental table, so a new
+layer type has to be placed deliberately rather than inherit either promise by
+being forgotten.
 
 The [JavaScript core](https://maidr.ai/) and the [Python binding](https://py.maidr.ai/)
 make the same distinction over their own type lists, with the same boundary and
@@ -266,8 +545,8 @@ The keys a reader needs first, the same on every page of this documentation:
 | Key | Action |
 |---|---|
 | **Tab** | Focus the chart; **Shift + Tab** leaves it |
-| **Left / Right** | Move between data points |
-| **Up / Down** | Move between series, stacked segments, heat map rows or box plot sections, on a chart that has them |
+| **Left / Right** | Move between data points, or along the sections of a horizontal box plot |
+| **Up / Down** | Move between series, stacked segments or heat map rows, along the sections of a vertical box plot, or between the categories of a horizontal chart, on a chart that has them |
 | **Page Up / Page Down** | Switch between the layers of a chart that has several |
 | **B** | Toggle braille mode |
 | **T** | Toggle text mode |
@@ -287,12 +566,15 @@ By default, `show()` and `save_html()` use the bundled maidr.js library, so
 the result works offline. `save_html()` writes the library to a `lib/` folder
 beside the file, and the two have to be shared together: zip the folder that
 holds both, or copy both. An `.html` sent on its own loads no maidr.js and
-shows a plain, inaccessible chart. Widgets, knitr documents and Shiny apps
-auto-detect internet availability and use the CDN when online. A knitted R
-Markdown or Quarto document rendered online, and any page holding a widget,
-also carries its own copy of maidr.js, which its charts fall back on when the
-CDN cannot be reached, so a `self_contained` / `embed-resources` document
-works offline too. Use the
+shows a plain, inaccessible chart. A knitted R Markdown or Quarto page loads
+the bundled maidr.js once for all its charts, from its `_files` folder or
+embedded in it when it is `self_contained` / uses `embed-resources`, so it
+works offline wherever it was rendered. Widgets, Shiny apps, and the few
+knitted outputs that keep a chart in an iframe (an HTML fragment, pagedown)
+auto-detect internet availability and use the CDN when online. A
+page holding a widget rendered online also carries its own copy of maidr.js,
+which its charts fall back on when the CDN cannot be reached, so a
+`self_contained` / `embed-resources` page works offline too. Use the
 `use_cdn` parameter for explicit control:
 
 ``` r
@@ -337,24 +619,24 @@ options(maidr.locale_base_url = FALSE)  # never fetch a pack: English only
 
 The other is connecting a
 [DotPad tactile display](https://maidr.ai/docs/TACTILE_DISPLAY.html). maidr.js
-does not bundle the DotPad SDK, whose braille engine is a 14 MB liblouis build,
-and imports the vendor's copy from jsDelivr the first time a DotPad is
-connected. Rendering, sonification and braille work offline regardless. To keep
-the DotPad offline too, download the pinned SDK once and every `use_cdn = FALSE`
-document carries it in its `lib/` folder:
+does not bundle the DotPad SDK, so pages that do not use a DotPad need not carry
+its braille engine and tables; it imports the vendor's copy from jsDelivr the
+first time a DotPad is connected. Rendering, sonification and braille work
+offline regardless. To keep the DotPad offline too, download the pinned SDK
+once and every `use_cdn = FALSE` document carries it in its `lib/` folder:
 
 ``` r
-maidr_download_dotpad_sdk()          # ~14 MB, once, into a per-user cache
+maidr_download_dotpad_sdk()          # once, into a per-user cache
 save_html(p, "plot.html", use_cdn = FALSE)   # lib/dotpad-sdk-<version>/ beside it
 ```
 
-A page served from elsewhere, or a knitr document (whose charts live in
-`srcdoc` frames with no base URL), names its copy by URL instead, through
-options or the environment variables of the same names:
+A page served from elsewhere, or a knitted R Markdown or Quarto document,
+which does not carry the downloaded copy, names its copy by URL instead,
+through options or the environment variables of the same names:
 
 ``` r
 options(
-  maidr.dotpad_sdk_url = "https://intranet.example/dotpad/DotPadSDK-3.0.3.js",
+  maidr.dotpad_sdk_url = "https://intranet.example/dotpad/DotPadSDK-3.0.5.js",
   maidr.dotpad_asset_base_url = "https://intranet.example/dotpad/lib/"
 )
 # or: Sys.setenv(MAIDR_DOTPAD_SDK_URL = "...", MAIDR_DOTPAD_ASSET_BASE_URL = "...")
@@ -385,7 +667,7 @@ Design Lab at the University of Illinois Urbana-Champaign:
 - [py-maidr for Python](https://py.maidr.ai/), the Python binding for
   matplotlib, seaborn, Plotly and Altair (PyPI package `maidr`).
 - [maidr for R](https://r.maidr.ai/), this package, for ggplot2 and Base R
-  graphics (CRAN package `maidr`; source at
+  graphics, with experimental lattice support (CRAN package `maidr`; source at
   [xability/r-maidr](https://github.com/xability/r-maidr)).
 
 ## Citation

@@ -79,6 +79,31 @@ knitr::opts_chunk$set(
 # # In Shiny, wrap the widget inside its own render function
 # # output$chart <- plotly::renderPlotly(maidr_htmlwidget(plotly::plot_ly(...)))
 
+## ----lattice-example----------------------------------------------------------
+# library(maidr)
+# library(lattice)
+# 
+# p <- bwplot(voice.part ~ height,
+#   data = singer,
+#   xlab = "Height (inches)",
+#   main = "Heights of Singers by Voice Part"
+# )
+# 
+# # Printing the chart opens it in the maidr viewer, as a ggplot2 object does
+# p
+# 
+# # show() is the explicit form; save_html() writes it to a file
+# show(p)
+# save_html(p, "singer_heights.html")
+
+## ----lattice-conditioned------------------------------------------------------
+# xyplot(mpg ~ wt | factor(cyl),
+#   data = mtcars,
+#   layout = c(3, 1),
+#   xlab = "Weight (1000 lbs)",
+#   ylab = "Miles per Gallon"
+# )
+
 ## ----use-cdn-example----------------------------------------------------------
 # library(maidr)
 # library(ggplot2)
@@ -114,12 +139,19 @@ knitr::opts_chunk$set(
 
 ## ----dotpad-sdk, eval = FALSE-------------------------------------------------
 # options(
-#   maidr.dotpad_sdk_url = "https://intranet.example/dotpad/DotPadSDK-3.0.3.js",
-#   # Only if the braille engine (liblouis) is not in lib/ beside the module
+#   maidr.dotpad_sdk_url = "https://intranet.example/dotpad/DotPadSDK-3.0.5.js",
+#   # Only if the braille engine and its tables are not in lib/ beside the module
 #   maidr.dotpad_asset_base_url = "https://intranet.example/dotpad/lib/"
 # )
 # 
 # save_html(p, "plot_offline.html", use_cdn = FALSE)
+
+## ----hover-mode-example-------------------------------------------------------
+# show(p, hover_mode = "click")
+# save_html(p, "plot.html", hover_mode = "off")
+# 
+# # The default for every chart that sets none, documents included
+# options(maidr.hover_mode = "click")
 
 ## ----histogram-example--------------------------------------------------------
 # library(maidr)

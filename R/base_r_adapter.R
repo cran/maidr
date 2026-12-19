@@ -404,6 +404,26 @@ base_r_step_direction <- function(plot_type) {
   if (identical(as.character(plot_type)[1], "s")) "hv" else "vh"
 }
 
+#' The layer a drawing by `curve()` is read as
+#'
+#' Shared by `curve()` and by `plot()` of a function, which
+#' `graphics::plot.function()` draws by calling `curve()`: one drawing, so
+#' one reading. See the `curve` branch of `detect_layer_type()` for why
+#' only an unadded polyline is read.
+#'
+#' @param args The arguments recorded from the call.
+#' @return `"line"`, or `"unknown"` for an overlay (`add = TRUE`) or a draw
+#'   type other than `"l"` and `"o"`.
+#' @keywords internal
+curve_layer_type <- function(args) {
+  curve_type <- args[["type"]]
+  overlays_existing <- "add" %in% names(args) &&
+    !identical(args[["add"]], FALSE)
+  draws_polyline <- is.null(curve_type) ||
+    (is.character(curve_type) && curve_type[1] %in% c("l", "o"))
+  if (overlays_existing || !draws_polyline) "unknown" else "line"
+}
+
 #' Base R System Adapter
 #'
 #' @description
@@ -466,9 +486,21 @@ BaseRAdapter <- R6::R6Class(
     },
 
     #' @description Check if this adapter can handle a plot object
+    #'
+    #' Base R charts are claimed by device state -- what the recording
+    #' wrappers logged on the current device -- because they are not
+    #' objects. A plot object another system draws is never claimed that
+    #' way: with a Base R call recorded, a lattice chart passed to
+    #' `save_html()` used to be exported as the recorded Base R chart.
+    #' Anything else passed in is still judged by the device, which is what
+    #' `save_html(barplot(x), file)` relies on.
+    #'
     #' @param plot_object The plot object to check (should be NULL for Base R)
     #' @return TRUE if Base R plotting is active, FALSE otherwise
     can_handle = function(plot_object) {
+      if (is_maidr_plot_object(plot_object)) {
+        return(FALSE)
+      }
       active <- is_patching_active()
       device_id <- grDevices::dev.cur()
       has_calls <- has_device_calls(device_id)
@@ -504,9 +536,38 @@ BaseRAdapter <- R6::R6Class(
           }
         },
         "plot" = {
-          first_arg <- args[[1]]
+          # The argument `plot()` dispatches on, which another written first
+          # does not move: `plot(main = "D", density(x))` draws a density.
+          first_arg <- resolve_xy_args(args)$x
           if (!is.null(first_arg) && inherits(first_arg, "density")) {
             "smooth"
+          } else if (is_rocr_performance(first_arg)) {
+            # `plot()` of a ROCR `performance` object draws its curves from
+            # inside ROCR's namespace, where nothing is recorded; they are
+            # read from the object (`BaseRRocrPerformanceLayerProcessor`).
+            # Typed by `type` as a scatter, it was an empty point layer.
+            rocr_performance_layer_type(args)
+          } else if (inherits(first_arg, "survfit")) {
+            # `plot()` of a survival `survfit` object draws its curves from
+            # inside survival's namespace, where nothing is recorded; they
+            # are read from the object (`BaseRSurvfitLayerProcessor`).
+            # Typed by `type` as a scatter, it was an empty point layer.
+            survfit_layer_type(args)
+          } else if (inherits(first_arg, "igraph")) {
+            # `plot.igraph()` draws a graph, not the points `type` would
+            # say: a directed one is read from the graph itself.
+            base_r_igraph_layer_type(first_arg, args)
+          } else if (identical(
+            dispatched_definition("plot", get_original_function("plot"), args),
+            graphics::plot.function
+          )) {
+            # `plot(f)` of a function is drawn by `curve()`, and the wrapper
+            # kept what `curve()` returned (`plot_function_values()`). Typed
+            # by `type` as a scatter, the function itself was read as the
+            # points: the save stopped with "object of type 'builtin' is not
+            # subsettable", or announced a scatter of no points. Values the
+            # wrapper could not keep, such as dates, are shown as a picture.
+            if (is.null(args[[".maidr_curve_data"]])) "unknown" else curve_layer_type(args)
           } else if (self$formula_call(layer) && !self$formula_scatter_readable(layer)) {
             # `plot(y ~ f)` on a factor dispatches to `plot.factor()`, which
             # draws a box plot, and a formula whose frame could not be
@@ -596,24 +657,13 @@ BaseRAdapter <- R6::R6Class(
         # polyline plus a points grob, so the line reading holds.
         #
         # curve(add = TRUE) is excluded for a different reason: `curve` is
-        # a HIGH-level function, so it opens its own plot group, and a
-        # single-panel figure exports only the FIRST group's grob. An
-        # overlay typed as "line" would therefore emit data for a curve
-        # that is absent from the exported SVG, with a selector pointing
-        # at a grob that group never drew. Overlays stay on the static
-        # fallback until they are grouped with the plot they add to.
-        "curve" = {
-          curve_type <- args[["type"]]
-          overlays_existing <- "add" %in% names(args) &&
-            !identical(args[["add"]], FALSE)
-          draws_polyline <- is.null(curve_type) ||
-            (is.character(curve_type) && curve_type[1] %in% c("l", "o"))
-          if (overlays_existing || !draws_polyline) {
-            "unknown"
-          } else {
-            "line"
-          }
-        },
+        # a HIGH-level function, so it opens its own plot group, but it
+        # starts no plot, and the exported SVG names its polyline after the
+        # plot it is drawn over ("graphics-plot-1-lines-1"), not after its
+        # group. An overlay typed as "line" would therefore emit a selector
+        # pointing at a grob its group never drew. Overlays stay on the
+        # static fallback until they are grouped with the plot they add to.
+        "curve" = curve_layer_type(args),
         # A Cleveland dot plot: one value per category, marked on a guide
         # line, categories down the page. Read as `dot`, which the core
         # builds on its bar trace (#237).
@@ -993,14 +1043,24 @@ BaseRAdapter <- R6::R6Class(
 
     #' @description Create an orchestrator for this system (Base R)
     #' @param plot_object The plot object to process (NULL for Base R)
+    #' @param width,height The size to draw the chart at, in inches, or `NULL`
+    #'   for maidr's own; see [chart_canvas_size()]
+    #' @param asked Whether that size was asked for, by default when either
+    #'   side is given; see [chart_canvas_size()]
     #' @return PlotOrchestrator instance
-    create_orchestrator = function(plot_object = NULL) {
+    create_orchestrator = function(plot_object = NULL, width = NULL, height = NULL,
+                                   asked = !is.null(width) || !is.null(height)) {
       if (!self$can_handle(plot_object)) {
         stop("Base R plotting system is not active or no plot calls recorded")
       }
 
       device_id <- grDevices::dev.cur()
-      BaseRPlotOrchestrator$new(device_id = device_id)
+      BaseRPlotOrchestrator$new(
+        device_id = device_id,
+        width = width,
+        height = height,
+        asked = asked
+      )
     },
 
     #' @description Get the system name

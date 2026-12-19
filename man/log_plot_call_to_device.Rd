@@ -9,7 +9,9 @@ log_plot_call_to_device(
   call_expr,
   args,
   device_id = grDevices::dev.cur(),
-  call_env = NULL
+  call_env = NULL,
+  arg_text = NULL,
+  rng_state = .maidr_call_start$rng_state
 )
 }
 \arguments{
@@ -23,6 +25,15 @@ log_plot_call_to_device(
 
 \item{call_env}{Optional environment for replaying unevaluated (NSE)
 arguments recorded in \code{args}}
+
+\item{arg_text}{Optional text each argument in \code{args} was written
+as, from \code{written_arg_text()}, which the replay titles the chart
+after}
+
+\item{rng_state}{The \code{.Random.seed} the call started from, which the
+replay draws from, so a chart that draws random numbers comes out as
+the reader was shown it; by default the state the recording wrapper
+noted before it drew (\code{ensure_maidr_device()})}
 }
 \value{
 NULL (invisible)

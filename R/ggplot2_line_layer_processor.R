@@ -86,12 +86,13 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
     #' @description Extract axes labels for line layers, with a special case for
     #' moving-average geoms (e.g. `tidyquant::geom_ma`).
     #'
-    #' By default the parent `LayerProcessor$extract_layer_axes()` reads the
-    #' y-label from the layer's aesthetic mapping. For a moving-average
-    #' overlay typically written as `geom_ma(aes(y = close), ma_fun = SMA, ...)`,
-    #' this yields the literal input-column name `"close"`, which is misleading:
-    #' the value being plotted (and announced during navigation) is the moving
-    #' average of `close`, not `close` itself. We detect `GeomMA` (the class of
+    #' The parent `LayerProcessor$extract_layer_axes()` names y after the axis
+    #' title, or after the layer's own aesthetic mapping when other layers
+    #' plot something else on y. For a moving-average overlay typically
+    #' written as `geom_ma(aes(y = close), ma_fun = SMA, ...)`, either name
+    #' describes the prices it averages -- `"close"`, say -- which is
+    #' misleading: the value being plotted (and announced during navigation)
+    #' is the moving average of `close`, not `close` itself. We detect `GeomMA` (the class of
     #' tidyquant's geom_ma layer) and override the y-label accordingly. Plain
     #' `geom_line` / `geom_smooth` overlays are untouched.
     #'
@@ -150,15 +151,16 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
       # mapping below rewrites it into axis labels, and the recovery needs
       # the scale-space value it started as.
       #
-      # Non-faceted only. The faceted branch recovers x by VALUE -- through
-      # sort(unique(...)) and the panel's break/label mapping -- so it never
-      # had the row-order defect, and it is what honours a caller's own
-      # `labels =` formatter. Overriding it here would announce the raw
-      # datum where the axis shows the formatted label.
-      recovered_x <- if (is.null(panel_id)) {
-        self$recover_x_values(layer_data, built, panel_id)
-      } else {
-        NULL
+      # An x on breaks the author named is read by those names, in a facet's
+      # panel as in a single plot (`named_x_values()`): the faceted branch
+      # below resolves a plain number to itself and skips the break/label
+      # mapping, so a faceted line announced the code too. Otherwise the
+      # recovery is for a single plot only. The faceted branch recovers x by
+      # VALUE -- through sort(unique(...)) and the panel's break/label
+      # mapping -- so it never had the row-order defect.
+      recovered_x <- self$named_x_values(layer_data, built, panel_index)
+      if (is.null(recovered_x) && is.null(panel_id)) {
+        recovered_x <- self$recover_x_values(layer_data, built, panel_id)
       }
 
       # Set when the faceted recovery below has already turned x into the
@@ -229,7 +231,7 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
             matched_vals <- original_values[match_idx[hit]]
             if (inherits(original_values, c("Date", "POSIXct", "POSIXlt"))) {
               mapped <- as.character(x_pos)
-              mapped[hit] <- format(matched_vals)
+              mapped[hit] <- time_text(matched_vals)
             } else {
               # A plain number stays a number (see `line_x_value()`), and it
               # is already the datum: the break/label mapping below must not
@@ -570,7 +572,7 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
     #'
     #' A plain number stays a number, so a line over a numeric column carries
     #' the same x a `geom_point()` over it does. Date / POSIXct / POSIXlt
-    #' values are formatted via `format()` so that a `Date` column emits ISO
+    #' values are written by `time_text()` so that a `Date` column emits ISO
     #' date strings (e.g. "2024-01-02") rather than the underlying numeric
     #' days-since-epoch representation produced by `ggplot_build()`, which
     #' keeps them aligned string-wise with
@@ -712,6 +714,26 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
       list(points)
     },
 
+    #' @description The names the author gave the x breaks every point sits on.
+    #'
+    #' A continuous x whose breaks the author named with text,
+    #' `scale_x_continuous(breaks = 1:12, labels = month.abb)`, codes a
+    #' category with a number: the axis shows "Feb" where the data holds 2.
+    #' When every point sits on a named break, the points are read by the
+    #' names, as a factor's levels are (`tick_names_at()`); otherwise by
+    #' their numbers. Labels a function makes from the numbers,
+    #' `scales::label_dollar()` and the like, format them rather than name
+    #' them, and reach the reader through the axis's format
+    #' (`extract_format_config()`).
+    #'
+    #' @param layer_data The built layer data, x as ggplot2 built it
+    #' @param built Built plot data
+    #' @param panel_index Index into `built$layout$panel_params`
+    #' @return A character vector aligned to `layer_data`'s rows, or NULL
+    named_x_values = function(layer_data, built, panel_index) {
+      named_break_labels(layer_data$x, built, panel_index, "x")
+    },
+
     #' @description The x values to announce, recovered from the BUILT column.
     #'
     #' `ggplot_build()` stores x in the scale's own space -- a level code for
@@ -773,6 +795,7 @@ Ggplot2LineLayerProcessor <- R6::R6Class(
       # rather than left NULL so the caller announces the datum instead of
       # the axis tick label the mapping downstream would substitute -- which
       # is what the old caller's-column path did, only without the row skew.
+      # Breaks the author named are read before this (`named_x_values()`).
       if (is.numeric(built_x)) {
         return(as.numeric(built_x))
       }

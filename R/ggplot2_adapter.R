@@ -51,6 +51,30 @@ Ggplot2Adapter <- R6::R6Class(
         return("skip")
       }
 
+      # A ggraph drawing of a directed graph is read as the graph: its node
+      # layer carries the `directed_graph` reading, built from the igraph
+      # object ggraph keeps on the layout, and its edge layers -- ggraph's
+      # own `GeomEdge*` geoms, which matched no branch and dropped the chart
+      # to a static image -- are skipped, since the reading already holds
+      # every edge. An undirected graph is left as it was: the trace reads
+      # direction. See `ggraph_directed_graph()`.
+      if (!is.null(ggraph_directed_graph(plot_object)) &&
+        directed_graph_trace_available()) {
+        if (startsWith(geom_class, "GeomEdge")) {
+          return("skip")
+        }
+        if (is_ggraph_node_layer(layer, plot_object)) {
+          return("directed_graph")
+        }
+      }
+
+      # A Kaplan-Meier curve is a step whose author said so: `maidr_survival()`
+      # draws with a geom of its own, which carries the censoring and the
+      # band through the build. A plain `geom_step()` keeps its step reading.
+      if (geom_class == "GeomSurvival") {
+        return("survival")
+      }
+
       # geom_step() draws a stairstep: the value is piecewise constant, held
       # across an interval and then jumped, rather than interpolated between
       # samples the way a line implies. GeomStep *inherits* GeomPath, so this
@@ -324,6 +348,29 @@ Ggplot2Adapter <- R6::R6Class(
       if (geom_class == "GeomRoc") {
         return(if (roc_trace_available()) "roc" else "line")
       }
+      # A precision-recall curve is the same kind of path, read the same
+      # way: `maidr_pr_curve()` draws with a geom of its own, and `autoplot()`
+      # of a `yardstick::pr_curve()` maps columns named after the rates,
+      # `recall` against `precision` (`layer_maps_pr_rates()`). Falls back to
+      # `line` before maidr.js 4.14.0 for the same reason, see
+      # `pr_curve_trace_available()`.
+      if (geom_class == "GeomPrCurve") {
+        return(if (pr_curve_trace_available()) "pr_curve" else "line")
+      }
+      # The median line of a `median_hilow` ribbon is that band's median:
+      # the band's layer reads its values and names its polyline, so it is
+      # not read a second time as a line of its own.
+      if (geom_class %in% c("GeomLine", "GeomPath") &&
+        stat_class == "StatSummary" && percentile_band_trace_available()) {
+        index <- self$find_layer_index(plot_object, layer)
+        if (!is.null(index) && summary_band_folds_line(index, plot_object)) {
+          return("skip")
+        }
+      }
+      if (geom_class %in% c("GeomLine", "GeomPath") &&
+        layer_maps_pr_rates(layer, plot_object)) {
+        return(if (pr_curve_trace_available()) "pr_curve" else "line")
+      }
       if (geom_class %in% c("GeomLine", "GeomPath") &&
         layer_maps_roc_rates(layer, plot_object)) {
         return(if (roc_trace_available()) "roc" else "line")
@@ -467,6 +514,19 @@ Ggplot2Adapter <- R6::R6Class(
         return("hexbin")
       }
 
+      # A volcano or Manhattan plot is a scatter read through a threshold,
+      # and only the author can say which line that is, so it is read only
+      # when declared: `maidr_volcano()` and `maidr_manhattan()` draw with
+      # geoms of their own. The bundled maidr.js carries both traces (pinned
+      # in `tests/testthat/test-volcano.R`), so unlike `roc` there is no
+      # older reading to fall back to.
+      if (geom_class == "GeomVolcano") {
+        return("volcano")
+      }
+      if (geom_class == "GeomManhattan") {
+        return("manhattan")
+      }
+
       if (geom_class == "GeomPoint") {
         return("point")
       }
@@ -520,6 +580,35 @@ Ggplot2Adapter <- R6::R6Class(
       #
       # `class(...)[1]` rather than `inherits()`, because `GeomArea` inherits
       # `GeomRibbon`: an area layer must keep reaching its own branch above.
+      # ggdist's `stat_lineribbon()` / `geom_lineribbon()`: nested quantile
+      # intervals around a median, one ribbon per width. Its geom is ggdist's
+      # own, a sibling of `GeomRibbon`, and matched no branch, so the chart
+      # fell back to a static image. Claimed only where the bands are
+      # quantiles -- a median with `qi` intervals, one series -- since the
+      # trace reads each ribbon's edges as the levels its width implies; a
+      # mean or a highest-density interval keeps the reading it had. See
+      # `lineribbon_quantile_rows()`.
+      if (geom_class == "GeomLineribbon" && percentile_band_trace_available() &&
+        !is.null(lineribbon_quantile_rows(layer, plot_object))) {
+        return("percentile_band")
+      }
+
+      # `stat_summary(geom = "ribbon", fun.data = median_hilow)` is a
+      # percentile band of one interval: the stat computes the median and
+      # the quantiles `(1 - w) / 2` and `(1 + w) / 2` at each x, `w` being
+      # `fun.args$conf.int`, so the levels are read off the layer rather than
+      # guessed from the drawn values. It used to read as an `error_bar`,
+      # which announces the two bounds with nothing to say what share of the
+      # data lies between them. A `stat_summary()` median line drawn on the
+      # same rows is its median, and is folded into it below. Any other
+      # summary, several series in one layer or a flipped ribbon keeps the
+      # reading it had. See `summary_band_pairs()`.
+      if (geom_class == "GeomRibbon" && stat_class == "StatSummary" &&
+        percentile_band_trace_available() &&
+        !is.null(summary_band_rows(layer, plot_object))) {
+        return("percentile_band")
+      }
+
       if (geom_class == "GeomRibbon") {
         # A zero-baseline ribbon measures a height from a baseline, which is
         # what the area processor reads; anything else is the gap between two
@@ -693,14 +782,19 @@ Ggplot2Adapter <- R6::R6Class(
 
     #' @description Create an orchestrator for this system (ggplot2)
     #' @param plot_object The ggplot2 plot object to process
+    #' @param width,height The size to draw the chart at, in inches, or `NULL`
+    #'   for maidr's own; see [chart_canvas_size()]
+    #' @param asked Whether that size was asked for, by default when either
+    #'   side is given; see [chart_canvas_size()]
     #' @return PlotOrchestrator instance
-    create_orchestrator = function(plot_object) {
+    create_orchestrator = function(plot_object, width = NULL, height = NULL,
+                                   asked = !is.null(width) || !is.null(height)) {
       if (!self$can_handle(plot_object)) {
         stop("Plot object is not a ggplot2 object")
       }
 
       # Use the existing PlotOrchestrator for ggplot2
-      Ggplot2PlotOrchestrator$new(plot_object)
+      Ggplot2PlotOrchestrator$new(plot_object, width = width, height = height, asked = asked)
     },
 
     #' @description Get the system name
@@ -997,6 +1091,30 @@ layer_is_annotation <- function(layer) {
   # `ggplot2::annotate(...)` heads as c("::", "ggplot2", "annotate"), so the
   # test is on membership rather than on the whole vector being one name.
   isTRUE("annotate" %in% head)
+}
+
+#' Whether a ggplot2 layer is decoration maidr does not read
+#'
+#' The layers \code{Ggplot2Adapter$detect_layer_type()} skips for what they
+#' are rather than for what they drew: anything \code{annotate()} built, text
+#' and labels, \code{geom_blank()} and reference lines. A mapping ggplot2 marks
+#' "unlabelled" counts too, since ggplot2 leaves it out of the axis titles it
+#' derives -- \code{annotate()}'s literal \code{aes(x = x, y = y)} is one.
+#' So does a segment or curve drawn with an arrow, from a data frame as often
+#' as through \code{annotate()}: it points at something rather than plotting
+#' a variable.
+#'
+#' @param layer A ggplot2 layer object
+#' @return TRUE when the layer is decoration
+#' @keywords internal
+layer_is_decoration <- function(layer) {
+  inherits(layer$mapping, "unlabelled") ||
+    layer_is_annotation(layer) ||
+    class(layer$geom)[1] %in% c(
+      "GeomText", "GeomLabel", "GeomBlank",
+      "GeomHline", "GeomVline", "GeomAbline"
+    ) ||
+    (inherits(layer$geom, "GeomSegment") && !is.null(layer$geom_params$arrow))
 }
 
 
